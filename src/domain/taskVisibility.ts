@@ -1,0 +1,142 @@
+import { Category, TaskCompletion, TaskTemplate, UserRole } from '../types/models';
+import { isCelebrationUnlocked } from './celebration';
+import { isTaskScheduledForDate } from './recurrence';
+
+export interface VisibleTaskItem {
+  task: TaskTemplate;
+  category: Category;
+  isGeneral: boolean;
+  completion: TaskCompletion | null;
+  isCompleted: boolean;
+  canUndo: boolean;
+}
+
+export interface KidDayView {
+  activePersonal: VisibleTaskItem[];
+  activeGeneral: VisibleTaskItem[];
+  completedToday: VisibleTaskItem[];
+  allPersonalCount: number;
+  completedPersonalCount: number;
+  totalGeneralCount: number;
+  kidCompletedGeneralCount: number;
+  celebrationUnlocked: boolean;
+}
+
+export interface BuildKidDayViewInput {
+  kidUid: string;
+  viewerUid: string;
+  viewerRole: UserRole;
+  dateStr: string;
+  categories: Category[];
+  tasks: TaskTemplate[];
+  completions: TaskCompletion[];
+  workweekDays: number[];
+  timezone?: string;
+}
+
+export function buildKidDayView({
+  kidUid,
+  viewerUid,
+  viewerRole,
+  dateStr,
+  categories,
+  tasks,
+  completions,
+  workweekDays,
+  timezone,
+}: BuildKidDayViewInput): KidDayView {
+  const categoryById = new Map<string, Category>();
+  for (const cat of categories) {
+    categoryById.set(cat.id, cat);
+  }
+
+  const completionByTaskId = new Map<string, TaskCompletion>();
+  for (const c of completions) {
+    if (c.date === dateStr) {
+      completionByTaskId.set(c.taskId, c);
+    }
+  }
+
+  const activePersonal: VisibleTaskItem[] = [];
+  const activeGeneral: VisibleTaskItem[] = [];
+  const completedToday: VisibleTaskItem[] = [];
+  const scheduledPersonalTasks: TaskTemplate[] = [];
+  const scheduledGeneralTasks: TaskTemplate[] = [];
+
+  const sortedTasks = [...tasks].sort((a, b) => a.sortOrder - b.sortOrder);
+
+  for (const task of sortedTasks) {
+    const category = categoryById.get(task.categoryId);
+    if (!category) continue;
+
+    // Only include General categories (assignedKidId === null) or this kid's 1-kid categories
+    const isGeneral = category.assignedKidId === null;
+    if (!isGeneral && category.assignedKidId !== kidUid) {
+      continue;
+    }
+
+    if (!isTaskScheduledForDate(task, dateStr, workweekDays, category, timezone)) {
+      continue;
+    }
+
+    const completion = completionByTaskId.get(task.id) ?? null;
+    const isCompleted = completion?.status === 'completed';
+    const canUndo =
+      isCompleted &&
+      completion !== null &&
+      (viewerRole === 'home_manager' || completion.completedByUid === viewerUid);
+
+    const item: VisibleTaskItem = {
+      task,
+      category,
+      isGeneral,
+      completion,
+      isCompleted,
+      canUndo,
+    };
+
+    if (isGeneral) {
+      scheduledGeneralTasks.push(task);
+      if (isCompleted) {
+        completedToday.push(item);
+      } else {
+        activeGeneral.push(item);
+      }
+    } else {
+      scheduledPersonalTasks.push(task);
+      if (isCompleted) {
+        completedToday.push(item);
+      } else {
+        activePersonal.push(item);
+      }
+    }
+  }
+
+  const completedPersonalCount = scheduledPersonalTasks.filter(
+    (t) => completionByTaskId.get(t.id)?.status === 'completed'
+  ).length;
+
+  const kidCompletedGeneralCount = scheduledGeneralTasks.filter((t) => {
+    const c = completionByTaskId.get(t.id);
+    return c?.status === 'completed' && c.completedByUid === kidUid;
+  }).length;
+
+  const dayCompletions = completions.filter((c) => c.date === dateStr);
+  const celebrationUnlocked = isCelebrationUnlocked({
+    personalTasks: scheduledPersonalTasks,
+    generalTasks: scheduledGeneralTasks,
+    completions: dayCompletions,
+    kidUid,
+  });
+
+  return {
+    activePersonal,
+    activeGeneral,
+    completedToday,
+    allPersonalCount: scheduledPersonalTasks.length,
+    completedPersonalCount,
+    totalGeneralCount: scheduledGeneralTasks.length,
+    kidCompletedGeneralCount,
+    celebrationUnlocked,
+  };
+}

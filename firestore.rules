@@ -1,0 +1,287 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userEmail() {
+      return ('email' in request.auth.token && request.auth.token.email is string)
+        ? request.auth.token.email.lower()
+        : '';
+    }
+
+    function isSystemAdmin() {
+      return isSignedIn()
+        && userEmail() != ''
+        && exists(/databases/$(database)/documents/systemAdmins/$(userEmail()));
+    }
+
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function hasUserDoc() {
+      return isSignedIn() && exists(userPath(request.auth.uid));
+    }
+
+    function myUser() {
+      return get(userPath(request.auth.uid)).data;
+    }
+
+    function isActiveMember(hid) {
+      return hasUserDoc()
+        && myUser().householdId == hid
+        && myUser().deletedAt == null;
+    }
+
+    function isHomeManager(hid) {
+      return isActiveMember(hid) && myUser().role == 'home_manager';
+    }
+
+    function isKid(hid) {
+      return isActiveMember(hid) && myUser().role == 'kid';
+    }
+
+    function pad2(n) {
+      return n < 10 ? '0' + string(n) : string(n);
+    }
+
+    function formatUtcDate(ts) {
+      return string(ts.year()) + '-' + pad2(ts.month()) + '-' + pad2(ts.day());
+    }
+
+    // Allows local dates across all IANA timezones (UTC-12 to UTC+14)
+    function isTodayWindow(dateStr) {
+      return dateStr is string
+        && (
+          dateStr == formatUtcDate(request.time)
+          || dateStr == formatUtcDate(request.time - duration.value(14, 'h'))
+          || dateStr == formatUtcDate(request.time + duration.value(14, 'h'))
+        );
+    }
+
+    function validInviteRedemption(userData) {
+      let token = userData.inviteToken;
+      let invPath = /databases/$(database)/documents/invites/$(token);
+      return token is string
+        && token.size() >= 16
+        && exists(invPath)
+        && get(invPath).data.status == 'pending'
+        && get(invPath).data.expiresAt > request.time
+        && (
+          get(invPath).data.targetEmail == null
+          || get(invPath).data.targetEmail == ''
+          || get(invPath).data.targetEmail.lower() == userEmail()
+        )
+        && userData.householdId == get(invPath).data.householdId
+        && userData.role == get(invPath).data.targetRole
+        && userData.deletedAt == null
+        && getAfter(invPath).data.status == 'accepted'
+        && getAfter(invPath).data.acceptedByUid == request.auth.uid;
+    }
+
+    // Platform System Admins registry
+    match /systemAdmins/{email} {
+      allow get: if isSignedIn() && (userEmail() == email || isSystemAdmin());
+      allow list, write: if isSystemAdmin();
+    }
+
+    // Dynamic Localization CMS
+    match /translations/{langCode} {
+      allow read: if isSignedIn();
+      allow write: if isSystemAdmin();
+    }
+
+    // Shareable Invite Tokens
+    match /invites/{token} {
+      allow get: if isSignedIn();
+      allow list: if isSystemAdmin() || isHomeManager(resource.data.householdId);
+      allow create: if (
+          isSystemAdmin() && request.resource.data.targetRole == 'home_manager'
+        ) || (
+          isHomeManager(request.resource.data.householdId)
+          && request.resource.data.targetRole in ['home_manager', 'kid']
+        );
+      allow update: if (
+          // Revocation by System Admin or Home Manager
+          (isSystemAdmin() || isHomeManager(resource.data.householdId))
+          && request.resource.data.status == 'revoked'
+        ) || (
+          // Atomic acceptance by invited user
+          isSignedIn()
+          && resource.data.status == 'pending'
+          && resource.data.expiresAt > request.time
+          && (
+            resource.data.targetEmail == null
+            || resource.data.targetEmail == ''
+            || resource.data.targetEmail.lower() == userEmail()
+          )
+          && request.resource.data.status == 'accepted'
+          && request.resource.data.acceptedByUid == request.auth.uid
+          && request.resource.data.token == resource.data.token
+          && request.resource.data.householdId == resource.data.householdId
+          && request.resource.data.targetRole == resource.data.targetRole
+          && request.resource.data.invitedByUid == resource.data.invitedByUid
+          && request.resource.data.expiresAt == resource.data.expiresAt
+        );
+      allow delete: if isSystemAdmin() || isHomeManager(resource.data.householdId);
+    }
+
+    // User Profiles
+    match /users/{uid} {
+      allow get: if isSignedIn() && (
+        request.auth.uid == uid
+        || isSystemAdmin()
+        || (
+          hasUserDoc()
+          && myUser().householdId != null
+          && resource.data.householdId == myUser().householdId
+        )
+      );
+      allow list: if isSignedIn() && (
+        isSystemAdmin()
+        || (
+          hasUserDoc()
+          && myUser().householdId != null
+          && resource.data.householdId == myUser().householdId
+        )
+      );
+
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.uid == uid
+        && (
+          // System Admin bootstrapping own profile (no household yet)
+          (
+            isSystemAdmin()
+            && request.resource.data.isSystemAdmin == true
+            && request.resource.data.householdId == null
+            && request.resource.data.role == null
+          )
+          // Or user joining a household via atomic invite redemption
+          || (
+            request.resource.data.isSystemAdmin == isSystemAdmin()
+            && validInviteRedemption(request.resource.data)
+          )
+        );
+
+      allow update: if isSignedIn() && (
+        // Self updating only safe personal preferences
+        (
+          request.auth.uid == uid
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['preferredLang', 'avatarId', 'updatedAt'])
+        )
+        // Unassigned user (e.g., System Admin) joining a household via invite
+        || (
+          request.auth.uid == uid
+          && resource.data.householdId == null
+          && request.resource.data.uid == uid
+          && request.resource.data.isSystemAdmin == resource.data.isSystemAdmin
+          && validInviteRedemption(request.resource.data)
+        )
+        // Home Manager managing members of their own household
+        || (
+          resource.data.householdId != null
+          && isHomeManager(resource.data.householdId)
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.householdId == resource.data.householdId
+          && request.resource.data.isSystemAdmin == resource.data.isSystemAdmin
+          && request.resource.data.role in ['home_manager', 'kid']
+        )
+      );
+
+      // Permanent purge from Trash only after soft-delete
+      allow delete: if resource.data.householdId != null
+        && isHomeManager(resource.data.householdId)
+        && resource.data.deletedAt != null
+        && request.auth.uid != uid;
+    }
+
+    // Households & Tenant Subcollections
+    match /households/{hid} {
+      allow get: if isSystemAdmin() || isActiveMember(hid);
+      allow list: if isSystemAdmin();
+      allow create: if isSystemAdmin();
+      allow update: if isSystemAdmin() || isHomeManager(hid);
+      allow delete: if false;
+
+      match /categories/{catId} {
+        allow read: if isActiveMember(hid);
+        allow create, update: if isHomeManager(hid);
+        allow delete: if isHomeManager(hid) && resource.data.deletedAt != null;
+      }
+
+      match /taskTemplates/{taskId} {
+        allow read: if isActiveMember(hid);
+        allow create, update: if isHomeManager(hid);
+        allow delete: if isHomeManager(hid) && resource.data.deletedAt != null;
+      }
+
+      match /taskCompletions/{completionId} {
+        allow read: if isActiveMember(hid);
+        allow create: if completionId == (request.resource.data.date + '_' + request.resource.data.taskId)
+          && (
+            isHomeManager(hid)
+            || (
+              isKid(hid)
+              && isTodayWindow(request.resource.data.date)
+              && request.resource.data.status == 'completed'
+              && request.resource.data.completedByUid == request.auth.uid
+              && request.resource.data.markedByUid == request.auth.uid
+            )
+          );
+        allow update: if request.resource.data.date == resource.data.date
+          && request.resource.data.taskId == resource.data.taskId
+          && (
+            isHomeManager(hid)
+            || (
+              isKid(hid)
+              && isTodayWindow(resource.data.date)
+              && (
+                (
+                  resource.data.status == 'completed'
+                  && request.resource.data.status == 'undone'
+                  && resource.data.completedByUid == request.auth.uid
+                  && request.resource.data.undoneByUid == request.auth.uid
+                )
+                || (
+                  resource.data.status == 'undone'
+                  && request.resource.data.status == 'completed'
+                  && request.resource.data.completedByUid == request.auth.uid
+                  && request.resource.data.markedByUid == request.auth.uid
+                )
+              )
+            )
+          );
+        allow delete: if false;
+      }
+
+      match /taskComments/{commentId} {
+        allow read: if isActiveMember(hid);
+        allow create: if isActiveMember(hid)
+          && request.resource.data.authorUid == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 500;
+        allow update: if isHomeManager(hid);
+        allow delete: if false;
+      }
+
+      match /auditLogs/{logId} {
+        allow read: if isHomeManager(hid) || isSystemAdmin();
+        allow create: if (isActiveMember(hid) || isSystemAdmin())
+          && request.resource.data.actorUid == request.auth.uid;
+        allow update, delete: if false;
+      }
+    }
+  }
+}

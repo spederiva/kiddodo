@@ -7,9 +7,9 @@ Build **KiddoDo**, a mobile-first, bilingual (**English LTR** & **Hebrew RTL**) 
 Parents (**Home Managers**) organize a household, configure their workweek, invite family members via shareable links, create color-coded **General** (shared) or **1-Kid** categories, define recurring or one-time tasks, and review/manage daily history and objective analytics. Kids sign in with Google, see a calm, child-friendly **Today** checklist, complete or undo tasks with one tap, exchange household comments, check the live **Family Single-Screen Dashboard**, and view their weekly/monthly progress. **System Administrators** onboard households and manage live UI translations via a built-in localization CMS—and can simultaneously serve as a **Home Manager** for their own family using a single Google account.
 
 All requirements incorporate:
-* [kiddodo_prd_v3_1.md](file:///Users/sebastianp/Developer/kiddodo/documentation/kiddodo_prd_v3_1.md)
-* the brand logos ([kiddodo logo.png](file:///Users/sebastianp/Developer/kiddodo/documentation/kiddodo%20logo.png), [kiddodo - PWA.png](file:///Users/sebastianp/Developer/kiddodo/documentation/kiddodo%20-%20PWA.png))
-* the installed [design-taste-frontend](file:///Users/sebastianp/Developer/kiddodo/.agents/skills/design-taste-frontend/SKILL.md) UI craft guidelines, and your clarified design decisions.
+* [kiddodo_prd_v3_1.md](file://documentation/kiddodo_prd_v3_1.md)
+* the brand logos ([kiddodo logo.png](file://documentation/kiddodo%20logo.png), [kiddodo - PWA.png](file://documentation/kiddodo%20-%20PWA.png))
+* the installed [design-taste-frontend](file://.agents/skills/design-taste-frontend/SKILL.md) UI craft guidelines, and your clarified design decisions.
 
 ---
 
@@ -126,7 +126,7 @@ export type TaskRecurrence =
 
 ## UI & Design System (`design-taste-frontend` / Taste-Skill Aligned)
 
-Following [design-taste-frontend/SKILL.md](file:///Users/sebastianp/Developer/kiddodo/.agents/skills/design-taste-frontend/SKILL.md) and `references/system.md`, adapted for a daily family PWA:
+Following [design-taste-frontend/SKILL.md](file://.agents/skills/design-taste-frontend/SKILL.md) and `references/system.md`, adapted for a daily family PWA:
 
 - **One Strict System:** Unified spacing scale (`4, 8, 12, 16, 24, 32, 48px`), unified `round` radius family (`10px` controls / `16px` cards / `24px` containers), `1px` warm hairline borders, zero generic AI gradients or visual clutter.
 - **Brand Palette Anchored in Your Logos:**
@@ -148,7 +148,7 @@ Following [design-taste-frontend/SKILL.md](file:///Users/sebastianp/Developer/ki
 ### Component 1: Project Scaffolding, Firebase & PWA Config
 
 #### [NEW] `package.json`, `vite.config.ts`, `tsconfig.json`, `index.html`
-- React 19, TypeScript, Vite, Tailwind CSS v4, `react-router-dom`, `firebase` (v11 modular SDK), `lucide-react`, `vite-plugin-pwa` (Workbox precaching + `manifest.json` with `display: "standalone"` and icons generated from [kiddodo - PWA.png](file:///Users/sebastianp/Developer/kiddodo/documentation/kiddodo%20-%20PWA.png)).
+- React 19, TypeScript, Vite, Tailwind CSS v4, `react-router-dom`, `firebase` (v11 modular SDK), `lucide-react`, `vite-plugin-pwa` (Workbox precaching + `manifest.json` with `display: "standalone"` and icons generated from [kiddodo - PWA.png](file://documentation/kiddodo%20-%20PWA.png)).
 - Dev dependencies: `vitest`, `@testing-library/react`, `@firebase/rules-unit-testing`, `firebase-tools`.
 - NPM scripts:
   - `dev` — Vite dev server (connects to local Firebase Emulators when `VITE_USE_EMULATORS=true`)
@@ -163,7 +163,7 @@ Following [design-taste-frontend/SKILL.md](file:///Users/sebastianp/Developer/ki
 - Composite Firestore indexes for `taskCompletions` (`date` range queries), `taskComments` (`date`, `createdAt`), and `auditLogs` (`createdAt desc`).
 
 #### [NEW] `public/brand/` & `scripts/prepare-icons.mjs`
-- Copy [kiddodo logo.png](file:///Users/sebastianp/Developer/kiddodo/documentation/kiddodo%20logo.png) and generate crisp PWA icons (`icon-192.png`, `icon-512.png`, `apple-touch-icon.png`) from [kiddodo - PWA.png](file:///Users/sebastianp/Developer/kiddodo/documentation/kiddodo%20-%20PWA.png).
+- Copy [kiddodo logo.png](file://documentation/kiddodo%20logo.png) and generate crisp PWA icons (`icon-192.png`, `icon-512.png`, `apple-touch-icon.png`) from [kiddodo - PWA.png](file://documentation/kiddodo%20-%20PWA.png).
 
 ---
 

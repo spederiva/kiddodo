@@ -64,7 +64,7 @@ Built to run permanently on the **$0/month Firebase Spark Plan** (Firebase Hosti
 ### Setup
 1. Clone the repository and install dependencies:
    ```bash
-   git clone <your-repo-url>
+   git clone https://github.com/spederiva/kiddodo.git
    cd kiddodo
    npm install
    ```

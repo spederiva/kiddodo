@@ -1,7 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Download, Smartphone, X } from 'lucide-react';
 import { useI18n } from '../../i18n/I18nContext';
-import { BeforeInstallPromptEvent, isIosDevice, isRunningAsPwa } from '../../utils/pwa';
+import {
+  BeforeInstallPromptEvent,
+  getDeferredInstallPrompt,
+  isIosDevice,
+  isRunningAsPwa,
+  subscribeAppInstalled,
+  subscribeInstallPrompt,
+  triggerPwaInstall,
+} from '../../utils/pwa';
 import { Button } from '../ui/Button';
 
 const DISMISS_STORAGE_KEY = 'kiddodo_pwa_prompt_dismissed';
@@ -28,23 +36,21 @@ export function PwaInstallBanner() {
   const { t } = useI18n();
   const [isPwa, setIsPwa] = useState<boolean>(() => isRunningAsPwa());
   const [dismissed, setDismissed] = useState<boolean>(() => readDismissed());
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(() =>
+    getDeferredInstallPrompt()
+  );
 
   useEffect(() => {
     setIsPwa(isRunningAsPwa());
+    setDeferredPrompt(getDeferredInstallPrompt());
 
-    const handleBeforeInstallPrompt = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
-    };
-
-    const handleAppInstalled = () => {
+    const unsubPrompt = subscribeInstallPrompt((prompt) => {
+      setDeferredPrompt(prompt);
+    });
+    const unsubInstalled = subscribeAppInstalled(() => {
       setIsPwa(true);
       setDeferredPrompt(null);
-    };
-
-    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-    window.addEventListener('appinstalled', handleAppInstalled);
+    });
 
     const mediaQuery =
       typeof window.matchMedia === 'function'
@@ -56,8 +62,8 @@ export function PwaInstallBanner() {
     mediaQuery?.addEventListener?.('change', handleDisplayModeChange);
 
     return () => {
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-      window.removeEventListener('appinstalled', handleAppInstalled);
+      unsubPrompt();
+      unsubInstalled();
       mediaQuery?.removeEventListener?.('change', handleDisplayModeChange);
     };
   }, []);
@@ -72,10 +78,7 @@ export function PwaInstallBanner() {
   };
 
   const handleInstall = async () => {
-    if (!deferredPrompt) return;
-    await deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    setDeferredPrompt(null);
+    const outcome = await triggerPwaInstall();
     if (outcome === 'accepted') {
       setIsPwa(true);
     }
@@ -91,7 +94,10 @@ export function PwaInstallBanner() {
     <section
       role="region"
       aria-label={t('pwa.installTitle')}
-      className="mb-4 rounded-[14px] border border-[#99F6E4] bg-[#E3F9F9] px-4 py-3 flex items-center justify-between gap-3"
+      onClick={deferredPrompt ? handleInstall : undefined}
+      className={`mb-4 rounded-[14px] border border-[#99F6E4] bg-[#E3F9F9] px-4 py-3 flex items-center justify-between gap-3 ${
+        deferredPrompt ? 'cursor-pointer' : ''
+      }`}
     >
       <div className="flex items-start sm:items-center gap-3 min-w-0">
         <div className="w-9 h-9 rounded-[10px] bg-white border border-[#99F6E4] flex items-center justify-center shrink-0">
@@ -105,14 +111,24 @@ export function PwaInstallBanner() {
 
       <div className="flex items-center gap-2 shrink-0">
         {deferredPrompt && (
-          <Button type="button" variant="teal" onClick={handleInstall}>
+          <Button
+            type="button"
+            variant="teal"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleInstall();
+            }}
+          >
             <Download className="w-4 h-4" />
             <span>{t('pwa.installAction')}</span>
           </Button>
         )}
         <button
           type="button"
-          onClick={handleDismiss}
+          onClick={(e) => {
+            e.stopPropagation();
+            handleDismiss();
+          }}
           aria-label={t('common.close')}
           className="w-9 h-9 rounded-[10px] inline-flex items-center justify-center text-[#4E626E] hover:bg-white/70 hover:text-[#0C3B56] transition-colors"
         >

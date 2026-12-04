@@ -125,6 +125,7 @@ export function TodayPage() {
   };
 
   const handleUndo = async (item: VisibleTaskItem) => {
+    if (!item.canUndo) return;
     setBusyTaskId(item.task.id);
     try {
       await undoTaskCompletion({

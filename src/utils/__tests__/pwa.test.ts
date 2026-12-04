@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isIosDevice, isRunningAsPwa } from '../pwa';
+import {
+  getDeferredInstallPrompt,
+  isAndroidDevice,
+  isIosDevice,
+  isRunningAsPwa,
+  triggerPwaInstall,
+} from '../pwa';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -74,5 +80,47 @@ describe('isIosDevice', () => {
       },
     });
     expect(isIosDevice()).toBe(false);
+  });
+});
+
+describe('isAndroidDevice', () => {
+  it('returns true for Android Chrome user agent', () => {
+    vi.stubGlobal('window', {
+      navigator: {
+        userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/125.0.0.0 Mobile Safari/537.36',
+      },
+    });
+    expect(isAndroidDevice()).toBe(true);
+  });
+
+  it('returns false for desktop user agent', () => {
+    vi.stubGlobal('window', {
+      navigator: {
+        userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/125.0.0.0',
+      },
+    });
+    expect(isAndroidDevice()).toBe(false);
+  });
+});
+
+describe('early beforeinstallprompt hydration', () => {
+  it('hydrates and triggers prompt captured on window.__kiddodoDeferredInstallPrompt', async () => {
+    const promptFn = vi.fn(async () => {});
+    const fakeEvent = {
+      prompt: promptFn,
+      userChoice: Promise.resolve({ outcome: 'accepted' as const, platform: 'web' }),
+    };
+    const fakeWindow: Record<string, unknown> = {
+      __kiddodoDeferredInstallPrompt: fakeEvent,
+      navigator: {},
+    };
+    vi.stubGlobal('window', fakeWindow);
+
+    expect(getDeferredInstallPrompt()).toBe(fakeEvent);
+    const outcome = await triggerPwaInstall();
+    expect(promptFn).toHaveBeenCalledTimes(1);
+    expect(outcome).toBe('accepted');
+    expect(getDeferredInstallPrompt()).toBeNull();
+    expect(fakeWindow.__kiddodoDeferredInstallPrompt).toBeNull();
   });
 });

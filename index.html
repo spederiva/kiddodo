@@ -16,6 +16,20 @@
       rel="stylesheet"
     />
     <title>KiddoDo</title>
+    <script>
+      window.__kiddodoDeferredInstallPrompt = null;
+      window.__kiddodoAppInstalled = false;
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        window.__kiddodoDeferredInstallPrompt = e;
+        window.dispatchEvent(new Event('kiddodo:installprompt'));
+      });
+      window.addEventListener('appinstalled', function () {
+        window.__kiddodoDeferredInstallPrompt = null;
+        window.__kiddodoAppInstalled = true;
+        window.dispatchEvent(new Event('kiddodo:appinstalled'));
+      });
+    </script>
   </head>
   <body>
     <div id="root"></div>

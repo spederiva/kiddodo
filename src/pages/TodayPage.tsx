@@ -234,23 +234,25 @@ export function TodayPage() {
 
       {/* Manager kid-switcher when viewing /today */}
       {isManager && kids.length > 0 && (
-        <div className="flex items-center flex-wrap gap-2">
+        <div className="flex flex-col gap-2">
           <span className="text-sm font-medium text-[#4E626E]">{t('today.kidPreviewLabel')}</span>
-          {kids.map((k) => (
-            <button
-              key={k.uid}
-              type="button"
-              onClick={() => setSelectedKidUid(k.uid)}
-              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-sm font-medium transition-colors ${
-                activeKidUid === k.uid
-                  ? 'bg-[#0C3B56] text-white border-[#0C3B56]'
-                  : 'bg-white text-[#0C3B56] border-[#DCE7E7] hover:bg-[#EEF5F5]'
-              }`}
-            >
-              <AvatarIcon avatarId={k.avatarId} size={22} />
-              <span>{k.displayName}</span>
-            </button>
-          ))}
+          <div className="flex items-center flex-wrap gap-2">
+            {kids.map((k) => (
+              <button
+                key={k.uid}
+                type="button"
+                onClick={() => setSelectedKidUid(k.uid)}
+                className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-sm font-medium transition-colors ${
+                  activeKidUid === k.uid
+                    ? 'bg-[#0C3B56] text-white border-[#0C3B56]'
+                    : 'bg-white text-[#0C3B56] border-[#DCE7E7] hover:bg-[#EEF5F5]'
+                }`}
+              >
+                <AvatarIcon avatarId={k.avatarId} size={22} />
+                <span>{k.displayName}</span>
+              </button>
+            ))}
+          </div>
         </div>
       )}
 

@@ -176,6 +176,12 @@ export const HE_DEFAULTS: Record<string, string> = {
   'profile.pwaBody': 'הוסיפו את KiddoDo למסך הבית לגישה מהירה ועבודה גם ללא רשת.',
   'profile.signOut': 'התנתקות',
 
+  'pwa.installTitle': 'התקנת KiddoDo',
+  'pwa.installBody': 'התקינו את האפליקציה במכשיר לחוויית מסך מלא וגישה מהירה.',
+  'pwa.installIosBody': 'לחצו על כפתור השיתוף ואז על "הוספה למסך הבית" כדי להתקין את KiddoDo כאפליקציה.',
+  'pwa.installFallbackBody': 'הוסיפו את KiddoDo למסך הבית או התקינו מתפריט הדפדפן.',
+  'pwa.installAction': 'התקנה',
+
   'day.0': 'א׳',
   'day.1': 'ב׳',
   'day.2': 'ג׳',

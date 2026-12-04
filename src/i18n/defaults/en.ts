@@ -176,6 +176,12 @@ export const EN_DEFAULTS: Record<string, string> = {
   'profile.pwaBody': 'Add KiddoDo to your home screen for full-screen access and offline support.',
   'profile.signOut': 'Sign out',
 
+  'pwa.installTitle': 'Install KiddoDo',
+  'pwa.installBody': 'Install the app on your device for full-screen access and quick launch.',
+  'pwa.installIosBody': 'Tap Share, then "Add to Home Screen" to install KiddoDo as an app.',
+  'pwa.installFallbackBody': 'Add KiddoDo to your home screen or install it from your browser menu.',
+  'pwa.installAction': 'Install',
+
   'day.0': 'Sun',
   'day.1': 'Mon',
   'day.2': 'Tue',

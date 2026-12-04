@@ -14,6 +14,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { useI18n } from '../../i18n/I18nContext';
 import { updateOwnPreferences } from '../../services/authService';
+import { PwaInstallBanner } from '../pwa/PwaInstallBanner';
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { profile, isSystemAdmin } = useAuth();
@@ -121,6 +122,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </header>
 
       <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-5 pb-24 md:pb-8">
+        <PwaInstallBanner />
         {children}
       </main>
 

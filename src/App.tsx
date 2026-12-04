@@ -31,9 +31,7 @@ function AppRoutes() {
   const defaultHome = !authUser
     ? '/login'
     : hasHousehold
-      ? profile?.role === 'home_manager'
-        ? '/dashboard'
-        : '/today'
+      ? '/today'
       : isSystemAdmin
         ? '/admin'
         : '/welcome';

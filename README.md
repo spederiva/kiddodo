@@ -109,7 +109,7 @@ Open three terminals (or run the emulators in the background):
 
 ## Deployment (Firebase Spark $0/month)
 
-For full instructions on creating a Firebase project, bootstrapping your first `systemAdmins` document, configuring `.env.production`, deploying with `npx firebase deploy`, and attaching a custom domain, see [documentation/DEPLOYMENT.md](documentation/DEPLOYMENT.md).
+For full instructions on creating a Firebase project, bootstrapping your first `systemAdmins` document, configuring `.env.production`, deploying with `npx firebase deploy`, and attaching a custom domain, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ---
 
@@ -117,7 +117,7 @@ For full instructions on creating a Firebase project, bootstrapping your first `
 
 ```text
 kiddodo/
-├── documentation/          # PRD and Firebase Spark deployment guide
+├── docs/                   # PRD, plans (docs/plans/), and Firebase Spark deployment guide
 ├── public/                 # Static assets, brand images, and PWA icons
 ├── scripts/                # Emulator seed script (seed-emulator.mjs)
 ├── src/

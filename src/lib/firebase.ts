@@ -18,7 +18,7 @@ export const isEmulatorMode =
 
 if (import.meta.env.PROD && !import.meta.env.VITE_FIREBASE_API_KEY) {
   throw new Error(
-    'Missing VITE_FIREBASE_API_KEY in .env.production. See documentation/DEPLOYMENT.md.'
+    'Missing VITE_FIREBASE_API_KEY in .env.production. See docs/DEPLOYMENT.md.'
   );
 }
 

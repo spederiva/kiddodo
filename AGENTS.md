@@ -8,3 +8,7 @@
 - Always commit changes locally when finishing a task (do not push to remote unless asked).
 - If the changes are small, commit them automatically on the current branch with a clear commit message.
 - If there are many changes, consider creating a dedicated branch for them before committing.
+
+## Documentation & Plans
+- **Documentation**: Project documentation (PRD, deployment guide, and related assets) is located in `docs/`.
+- **Plans**: Implementation plans are located in `docs/plans/` (e.g., `docs/plans/kiddodo-implementation-plan.md`).

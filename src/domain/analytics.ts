@@ -1,5 +1,6 @@
 import { Category, TaskCompletion, TaskTemplate, UserProfile } from '../types/models';
 import { isCelebrationUnlocked } from './celebration';
+import { isTaskOnConsecutiveCooldown } from './consecutiveLimit';
 import { isTaskScheduledForDate } from './recurrence';
 
 export interface DailyKidBreakdown {
@@ -129,6 +130,7 @@ export function computeFamilyDaySnapshot({
   completions,
   workweekDays,
   timezone,
+  maxConsecutiveTaskDays,
 }: {
   dateStr: string;
   kids: UserProfile[];
@@ -137,6 +139,7 @@ export function computeFamilyDaySnapshot({
   completions: TaskCompletion[];
   workweekDays: number[];
   timezone?: string;
+  maxConsecutiveTaskDays?: number;
 }): FamilyDaySnapshot {
   const categoryById = new Map<string, Category>();
   for (const c of categories) categoryById.set(c.id, c);
@@ -187,11 +190,29 @@ export function computeFamilyDaySnapshot({
         (g) => g.isCompleted && g.completion?.completedByUid === kid.uid
       ).length;
 
+      const lockedGeneralTaskIds = new Set<string>();
+      for (const g of generalTasks) {
+        if (!g.isCompleted) {
+          const cooldown = isTaskOnConsecutiveCooldown({
+            taskId: g.task.id,
+            isGeneral: true,
+            kidUid: kid.uid,
+            dateStr,
+            completions,
+            maxConsecutiveTaskDays,
+          });
+          if (cooldown.isLocked) {
+            lockedGeneralTaskIds.add(g.task.id);
+          }
+        }
+      }
+
       const celebrationUnlocked = isCelebrationUnlocked({
         personalTasks: personalTasks.map((p) => p.task),
         generalTasks: generalTasks.map((g) => g.task),
         completions: dayCompletions,
         kidUid: kid.uid,
+        lockedGeneralTaskIds,
       });
 
       return {

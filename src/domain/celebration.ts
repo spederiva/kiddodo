@@ -5,6 +5,7 @@ export interface CelebrationInput {
   generalTasks: TaskTemplate[];
   completions: TaskCompletion[];
   kidUid: string;
+  lockedGeneralTaskIds?: ReadonlySet<string>;
 }
 
 /**
@@ -21,6 +22,7 @@ export function isCelebrationUnlocked({
   generalTasks,
   completions,
   kidUid,
+  lockedGeneralTaskIds,
 }: CelebrationInput): boolean {
   if (personalTasks.length + generalTasks.length === 0) {
     return false;
@@ -48,7 +50,9 @@ export function isCelebrationUnlocked({
   for (const g of generalTasks) {
     const comp = completedMap.get(g.id);
     if (!comp) {
-      uncompletedGeneral++;
+      if (!lockedGeneralTaskIds?.has(g.id)) {
+        uncompletedGeneral++;
+      }
     } else if (comp.completedByUid === kidUid) {
       kidCompletedGeneral++;
     }

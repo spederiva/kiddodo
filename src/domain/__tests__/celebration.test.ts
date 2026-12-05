@@ -98,4 +98,28 @@ describe('isCelebrationUnlocked', () => {
       })
     ).toBe(true);
   });
+
+  it('returns true when personal tasks are done and all remaining uncompleted general tasks are cooldown-locked', () => {
+    expect(
+      isCelebrationUnlocked({
+        personalTasks: personal,
+        generalTasks: general,
+        completions: [makeCompletion('p1', 'k1'), makeCompletion('g1', 'k2')],
+        kidUid: 'k1',
+        lockedGeneralTaskIds: new Set(['g2']),
+      })
+    ).toBe(true);
+  });
+
+  it('returns false when one general task is cooldown-locked but another unlocked general task remains', () => {
+    expect(
+      isCelebrationUnlocked({
+        personalTasks: personal,
+        generalTasks: general,
+        completions: [makeCompletion('p1', 'k1')],
+        kidUid: 'k1',
+        lockedGeneralTaskIds: new Set(['g1']),
+      })
+    ).toBe(false);
+  });
 });

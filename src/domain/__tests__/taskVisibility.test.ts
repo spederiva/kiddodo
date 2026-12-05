@@ -154,4 +154,90 @@ describe('buildKidDayView', () => {
     });
     expect(managerView.completedToday[0].canUndo).toBe(true);
   });
+
+  it('locks General task for kid after 3 consecutive days while allowing sibling, manager override, personal tasks, and celebration', () => {
+    const makePrior = (date: string, taskId: string, catId: string, assignedKidId: string | null): TaskCompletion => ({
+      id: `${date}_${taskId}`,
+      taskId,
+      categoryId: catId,
+      assignedKidId,
+      date,
+      status: 'completed',
+      completedByUid: 'kid1',
+      markedByUid: 'kid1',
+      completedAt: 1000,
+      undoneAt: null,
+      undoneByUid: null,
+    });
+
+    const priorCompletions: TaskCompletion[] = [
+      makePrior('2026-12-01', 't_gen', 'gen', null),
+      makePrior('2026-12-02', 't_gen', 'gen', null),
+      makePrior('2026-12-03', 't_gen', 'gen', null),
+      makePrior('2026-12-01', 't_k1', 'k1cat', 'kid1'),
+      makePrior('2026-12-02', 't_k1', 'k1cat', 'kid1'),
+      makePrior('2026-12-03', 't_k1', 'k1cat', 'kid1'),
+    ];
+
+    const kid1View = buildKidDayView({
+      kidUid: 'kid1',
+      viewerUid: 'kid1',
+      viewerRole: 'kid',
+      dateStr: '2026-12-04',
+      categories,
+      tasks,
+      completions: priorCompletions,
+      workweekDays: [0, 1, 2, 3, 4],
+      maxConsecutiveTaskDays: 3,
+    });
+    expect(kid1View.completedToday).toHaveLength(0);
+    expect(kid1View.activeGeneral[0].isCooldownLocked).toBe(true);
+    expect(kid1View.activeGeneral[0].priorConsecutiveDays).toBe(3);
+    expect(kid1View.activeGeneral[0].canComplete).toBe(false);
+    expect(kid1View.activePersonal[0].isCooldownLocked).toBe(false);
+    expect(kid1View.activePersonal[0].canComplete).toBe(true);
+
+    const kid2View = buildKidDayView({
+      kidUid: 'kid2',
+      viewerUid: 'kid2',
+      viewerRole: 'kid',
+      dateStr: '2026-12-04',
+      categories,
+      tasks,
+      completions: priorCompletions,
+      workweekDays: [0, 1, 2, 3, 4],
+      maxConsecutiveTaskDays: 3,
+    });
+    expect(kid2View.activeGeneral[0].isCooldownLocked).toBe(false);
+    expect(kid2View.activeGeneral[0].priorConsecutiveDays).toBe(0);
+    expect(kid2View.activeGeneral[0].canComplete).toBe(true);
+
+    const managerPreview = buildKidDayView({
+      kidUid: 'kid1',
+      viewerUid: 'p1',
+      viewerRole: 'home_manager',
+      dateStr: '2026-12-04',
+      categories,
+      tasks,
+      completions: priorCompletions,
+      workweekDays: [0, 1, 2, 3, 4],
+      maxConsecutiveTaskDays: 3,
+    });
+    expect(managerPreview.activeGeneral[0].isCooldownLocked).toBe(true);
+    expect(managerPreview.activeGeneral[0].priorConsecutiveDays).toBe(3);
+    expect(managerPreview.activeGeneral[0].canComplete).toBe(true);
+
+    const kid1WithPersonalDone = buildKidDayView({
+      kidUid: 'kid1',
+      viewerUid: 'kid1',
+      viewerRole: 'kid',
+      dateStr: '2026-12-04',
+      categories,
+      tasks,
+      completions: [...priorCompletions, makePrior('2026-12-04', 't_k1', 'k1cat', 'kid1')],
+      workweekDays: [0, 1, 2, 3, 4],
+      maxConsecutiveTaskDays: 3,
+    });
+    expect(kid1WithPersonalDone.celebrationUnlocked).toBe(true);
+  });
 });

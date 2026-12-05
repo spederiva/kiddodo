@@ -1,5 +1,6 @@
 import { Category, TaskCompletion, TaskTemplate, UserRole } from '../types/models';
 import { isCelebrationUnlocked } from './celebration';
+import { isTaskOnConsecutiveCooldown } from './consecutiveLimit';
 import { isTaskScheduledForDate } from './recurrence';
 
 export interface VisibleTaskItem {
@@ -9,6 +10,9 @@ export interface VisibleTaskItem {
   completion: TaskCompletion | null;
   isCompleted: boolean;
   canUndo: boolean;
+  isCooldownLocked: boolean;
+  priorConsecutiveDays: number;
+  canComplete: boolean;
 }
 
 export interface KidDayView {
@@ -32,6 +36,7 @@ export interface BuildKidDayViewInput {
   completions: TaskCompletion[];
   workweekDays: number[];
   timezone?: string;
+  maxConsecutiveTaskDays?: number;
 }
 
 export function buildKidDayView({
@@ -44,6 +49,7 @@ export function buildKidDayView({
   completions,
   workweekDays,
   timezone,
+  maxConsecutiveTaskDays,
 }: BuildKidDayViewInput): KidDayView {
   const categoryById = new Map<string, Category>();
   for (const cat of categories) {
@@ -62,6 +68,7 @@ export function buildKidDayView({
   const completedToday: VisibleTaskItem[] = [];
   const scheduledPersonalTasks: TaskTemplate[] = [];
   const scheduledGeneralTasks: TaskTemplate[] = [];
+  const lockedGeneralTaskIds = new Set<string>();
 
   const sortedTasks = [...tasks].sort((a, b) => a.sortOrder - b.sortOrder);
 
@@ -86,6 +93,24 @@ export function buildKidDayView({
       completion !== null &&
       (viewerRole === 'home_manager' || completion.completedByUid === viewerUid);
 
+    const cooldown = !isCompleted
+      ? isTaskOnConsecutiveCooldown({
+          taskId: task.id,
+          isGeneral,
+          kidUid,
+          dateStr,
+          completions,
+          maxConsecutiveTaskDays,
+        })
+      : { isLocked: false, priorConsecutiveDays: 0 };
+
+    const isCooldownLocked = cooldown.isLocked;
+    const canComplete = !isCompleted && (!isCooldownLocked || viewerRole === 'home_manager');
+
+    if (isGeneral && !isCompleted && isCooldownLocked) {
+      lockedGeneralTaskIds.add(task.id);
+    }
+
     const item: VisibleTaskItem = {
       task,
       category,
@@ -93,6 +118,9 @@ export function buildKidDayView({
       completion,
       isCompleted,
       canUndo,
+      isCooldownLocked,
+      priorConsecutiveDays: cooldown.priorConsecutiveDays,
+      canComplete,
     };
 
     if (isGeneral) {
@@ -127,6 +155,7 @@ export function buildKidDayView({
     generalTasks: scheduledGeneralTasks,
     completions: dayCompletions,
     kidUid,
+    lockedGeneralTaskIds,
   });
 
   return {

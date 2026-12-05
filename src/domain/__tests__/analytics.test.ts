@@ -143,4 +143,82 @@ describe('analytics', () => {
     expect(snap.generalCompletedCount).toBe(0);
     expect(snap.generalTotalCount).toBe(1);
   });
+
+  it('unlocks celebration in family day snapshot when all remaining general tasks are on cooldown', () => {
+    const completions: TaskCompletion[] = [
+      {
+        id: '2026-12-01_t_g',
+        taskId: 't_g',
+        categoryId: 'gen',
+        assignedKidId: null,
+        date: '2026-12-01',
+        status: 'completed',
+        completedByUid: 'k1',
+        markedByUid: 'k1',
+        completedAt: 1,
+        undoneAt: null,
+        undoneByUid: null,
+      },
+      {
+        id: '2026-12-02_t_g',
+        taskId: 't_g',
+        categoryId: 'gen',
+        assignedKidId: null,
+        date: '2026-12-02',
+        status: 'completed',
+        completedByUid: 'k1',
+        markedByUid: 'k1',
+        completedAt: 2,
+        undoneAt: null,
+        undoneByUid: null,
+      },
+      {
+        id: '2026-12-03_t_g',
+        taskId: 't_g',
+        categoryId: 'gen',
+        assignedKidId: null,
+        date: '2026-12-03',
+        status: 'completed',
+        completedByUid: 'k1',
+        markedByUid: 'k1',
+        completedAt: 3,
+        undoneAt: null,
+        undoneByUid: null,
+      },
+      {
+        id: '2026-12-04_t_p',
+        taskId: 't_p',
+        categoryId: 'k1_cat',
+        assignedKidId: 'k1',
+        date: '2026-12-04',
+        status: 'completed',
+        completedByUid: 'k1',
+        markedByUid: 'k1',
+        completedAt: 4,
+        undoneAt: null,
+        undoneByUid: null,
+      },
+    ];
+
+    const defaultSnap = computeFamilyDaySnapshot({
+      dateStr: '2026-12-04',
+      kids,
+      categories,
+      tasks,
+      completions,
+      workweekDays: [0, 1, 2, 3, 4],
+    });
+    expect(defaultSnap.kids[0].celebrationUnlocked).toBe(true);
+
+    const unlimitedSnap = computeFamilyDaySnapshot({
+      dateStr: '2026-12-04',
+      kids,
+      categories,
+      tasks,
+      completions,
+      workweekDays: [0, 1, 2, 3, 4],
+      maxConsecutiveTaskDays: 0,
+    });
+    expect(unlimitedSnap.kids[0].celebrationUnlocked).toBe(false);
+  });
 });

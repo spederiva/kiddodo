@@ -29,6 +29,21 @@ function daysAgoStr(days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+function shiftIsoDate(dateStr: string, deltaDays: number): string {
+  const [y, m, day] = dateStr.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1, day, 12, 0, 0));
+  d.setUTCDate(d.getUTCDate() + deltaDays);
+  return d.toISOString().slice(0, 10);
+}
+
+function shiftedTodayWindowStr(): string {
+  const now = Date.now();
+  const today = new Date(now).toISOString().slice(0, 10);
+  const plus14 = new Date(now + 14 * 3600_000).toISOString().slice(0, 10);
+  if (plus14 !== today) return plus14;
+  return new Date(now - 14 * 3600_000).toISOString().slice(0, 10);
+}
+
 beforeAll(async () => {
   const rules = readFileSync(resolve(process.cwd(), 'firestore.rules'), 'utf8');
   testEnv = await initializeTestEnvironment({
@@ -153,6 +168,32 @@ beforeEach(async () => {
       recurrence: { type: 'daily' },
       activeFrom: '2026-01-01',
       sortOrder: 0,
+      createdByUid: 'p1',
+      createdAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    });
+
+    await setDoc(doc(db, 'households/h1/categories/c_k1'), {
+      id: 'c_k1',
+      name: 'Daniel',
+      color: 'blue',
+      icon: 'book-open',
+      assignedKidId: 'k1',
+      sortOrder: 1,
+      createdAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    });
+
+    await setDoc(doc(db, 'households/h1/taskTemplates/t_p1'), {
+      id: 't_p1',
+      title: 'Make bed',
+      description: '',
+      categoryId: 'c_k1',
+      recurrence: { type: 'daily' },
+      activeFrom: '2026-01-01',
+      sortOrder: 1,
       createdByUid: 'p1',
       createdAt: 1,
       updatedAt: 1,
@@ -447,5 +488,431 @@ describe('Firestore Security Rules', () => {
 
     await assertFails(updateDoc(doc(p1Db, 'households/h1/auditLogs/log1'), { actorName: 'Hack' }));
     await assertFails(deleteDoc(doc(p1Db, 'households/h1/auditLogs/log1')));
+  });
+
+  it('validates maxConsecutiveTaskDays range (0..30 int) on household updates', async () => {
+    const p1Db = testEnv
+      .authenticatedContext('p1', { email: 'admin@family.test' })
+      .firestore();
+
+    await assertSucceeds(updateDoc(doc(p1Db, 'households/h1'), { maxConsecutiveTaskDays: 0 }));
+    await assertSucceeds(updateDoc(doc(p1Db, 'households/h1'), { maxConsecutiveTaskDays: 3 }));
+    await assertSucceeds(updateDoc(doc(p1Db, 'households/h1'), { maxConsecutiveTaskDays: 30 }));
+
+    await assertFails(updateDoc(doc(p1Db, 'households/h1'), { maxConsecutiveTaskDays: -1 }));
+    await assertFails(updateDoc(doc(p1Db, 'households/h1'), { maxConsecutiveTaskDays: 31 }));
+    await assertFails(updateDoc(doc(p1Db, 'households/h1'), { maxConsecutiveTaskDays: 2.5 }));
+    await assertFails(updateDoc(doc(p1Db, 'households/h1'), { maxConsecutiveTaskDays: '3' }));
+  });
+
+  it('blocks kid from completing or re-completing General task after default 3 consecutive days (and blocks payload spoofing)', async () => {
+    const k1Db = testEnv
+      .authenticatedContext('k1', { email: 'kid1@family.test' })
+      .firestore();
+    const today = todayUtcStr();
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      for (const offset of [1, 2, 3]) {
+        const d = shiftIsoDate(today, -offset);
+        await setDoc(doc(db, `households/h1/taskCompletions/${d}_t1`), {
+          id: `${d}_t1`,
+          taskId: 't1',
+          categoryId: 'c_gen',
+          assignedKidId: null,
+          date: d,
+          status: 'completed',
+          completedByUid: 'k1',
+          markedByUid: 'k1',
+          completedAt: 10,
+          undoneAt: null,
+          undoneByUid: null,
+        });
+      }
+    });
+
+    // Blocked on create (h1 omits maxConsecutiveTaskDays -> defaults to 3)
+    await assertFails(
+      setDoc(doc(k1Db, `households/h1/taskCompletions/${today}_t1`), {
+        id: `${today}_t1`,
+        taskId: 't1',
+        categoryId: 'c_gen',
+        assignedKidId: null,
+        date: today,
+        status: 'completed',
+        completedByUid: 'k1',
+        markedByUid: 'k1',
+        completedAt: 20,
+        undoneAt: null,
+        undoneByUid: null,
+      })
+    );
+
+    // Blocked even if kid spoofs personal categoryId & assignedKidId in payload
+    await assertFails(
+      setDoc(doc(k1Db, `households/h1/taskCompletions/${today}_t1`), {
+        id: `${today}_t1`,
+        taskId: 't1',
+        categoryId: 'c_k1',
+        assignedKidId: 'k1',
+        date: today,
+        status: 'completed',
+        completedByUid: 'k1',
+        markedByUid: 'k1',
+        completedAt: 20,
+        undoneAt: null,
+        undoneByUid: null,
+      })
+    );
+
+    // Blocked on undone -> completed update as well
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, `households/h1/taskCompletions/${today}_t1`), {
+        id: `${today}_t1`,
+        taskId: 't1',
+        categoryId: 'c_gen',
+        assignedKidId: null,
+        date: today,
+        status: 'undone',
+        completedByUid: 'k2',
+        markedByUid: 'k2',
+        completedAt: 15,
+        undoneAt: 18,
+        undoneByUid: 'k2',
+      });
+    });
+
+    await assertFails(
+      updateDoc(doc(k1Db, `households/h1/taskCompletions/${today}_t1`), {
+        status: 'completed',
+        completedByUid: 'k1',
+        markedByUid: 'k1',
+        completedAt: 25,
+        undoneAt: null,
+        undoneByUid: null,
+      })
+    );
+  });
+
+  it('enforces custom limits 1, 2, 3 in rules within 10-call budget and short-circuits cleanly for 0, 4, 6, 30', async () => {
+    const k1Db = testEnv
+      .authenticatedContext('k1', { email: 'kid1@family.test' })
+      .firestore();
+    const today = todayUtcStr();
+
+    const seedDays = async (offsets: number[]) => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const db = ctx.firestore();
+        for (const offset of offsets) {
+          const d = shiftIsoDate(today, -offset);
+          await setDoc(doc(db, `households/h1/taskCompletions/${d}_t1`), {
+            id: `${d}_t1`,
+            taskId: 't1',
+            categoryId: 'c_gen',
+            assignedKidId: null,
+            date: d,
+            status: 'completed',
+            completedByUid: 'k1',
+            markedByUid: 'k1',
+            completedAt: 10,
+            undoneAt: null,
+            undoneByUid: null,
+          });
+        }
+      });
+    };
+
+    const setLimit = async (limitVal: number) => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await updateDoc(doc(ctx.firestore(), 'households/h1'), {
+          maxConsecutiveTaskDays: limitVal,
+        });
+      });
+    };
+
+    const attemptComplete = () =>
+      setDoc(doc(k1Db, `households/h1/taskCompletions/${today}_t1`), {
+        id: `${today}_t1`,
+        taskId: 't1',
+        categoryId: 'c_gen',
+        assignedKidId: null,
+        date: today,
+        status: 'completed',
+        completedByUid: 'k1',
+        markedByUid: 'k1',
+        completedAt: 20,
+        undoneAt: null,
+        undoneByUid: null,
+      });
+
+    // Limit 1 with 1 prior day -> denied
+    await seedDays([1]);
+    await setLimit(1);
+    await assertFails(attemptComplete());
+
+    // Limit 2 with 1 prior day -> allowed
+    await setLimit(2);
+    await assertSucceeds(attemptComplete());
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await deleteDoc(doc(ctx.firestore(), `households/h1/taskCompletions/${today}_t1`));
+    });
+
+    // Limit 2 with 2 prior days -> denied
+    await seedDays([2]);
+    await assertFails(attemptComplete());
+
+    // Limit 3 with days -1, -2 completed and day -3 undone -> allowed (proves worst-case 10-call budget succeeds)
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const d3 = shiftIsoDate(today, -3);
+      await setDoc(doc(ctx.firestore(), `households/h1/taskCompletions/${d3}_t1`), {
+        id: `${d3}_t1`,
+        taskId: 't1',
+        categoryId: 'c_gen',
+        assignedKidId: null,
+        date: d3,
+        status: 'undone',
+        completedByUid: 'k1',
+        markedByUid: 'k1',
+        completedAt: 10,
+        undoneAt: 15,
+        undoneByUid: 'k1',
+      });
+    });
+    await setLimit(3);
+    await assertSucceeds(attemptComplete());
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await deleteDoc(doc(ctx.firestore(), `households/h1/taskCompletions/${today}_t1`));
+    });
+
+    // Limit 3 with all 3 prior days completed -> denied
+    await seedDays([3]);
+    await assertFails(attemptComplete());
+
+    // Limits 4, 6, 30 -> rules short-circuit cleanly without hitting 10-call cap
+    await seedDays([4, 5, 6]);
+    for (const highLimit of [4, 6, 30]) {
+      await setLimit(highLimit);
+      await assertSucceeds(attemptComplete());
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await deleteDoc(doc(ctx.firestore(), `households/h1/taskCompletions/${today}_t1`));
+      });
+    }
+
+    // Limit 0 -> disabled -> allowed
+    await setLimit(0);
+    await assertSucceeds(attemptComplete());
+  });
+
+  it('allows completion on Day 5 gap, sibling/undone streak break, personal task, and Home Manager override', async () => {
+    const k1Db = testEnv
+      .authenticatedContext('k1', { email: 'kid1@family.test' })
+      .firestore();
+    const k2Db = testEnv
+      .authenticatedContext('k2', { email: 'kid2@family.test' })
+      .firestore();
+    const p1Db = testEnv
+      .authenticatedContext('p1', { email: 'admin@family.test' })
+      .firestore();
+    const today = todayUtcStr();
+
+    // Day 5 gap: k1 completed days -4, -3, -2 (not -1) -> k1 allowed today
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      for (const offset of [2, 3, 4]) {
+        const d = shiftIsoDate(today, -offset);
+        await setDoc(doc(db, `households/h1/taskCompletions/${d}_t1`), {
+          id: `${d}_t1`,
+          taskId: 't1',
+          categoryId: 'c_gen',
+          assignedKidId: null,
+          date: d,
+          status: 'completed',
+          completedByUid: 'k1',
+          markedByUid: 'k1',
+          completedAt: 10,
+          undoneAt: null,
+          undoneByUid: null,
+        });
+      }
+    });
+    await assertSucceeds(
+      setDoc(doc(k1Db, `households/h1/taskCompletions/${today}_t1`), {
+        id: `${today}_t1`,
+        taskId: 't1',
+        categoryId: 'c_gen',
+        assignedKidId: null,
+        date: today,
+        status: 'completed',
+        completedByUid: 'k1',
+        markedByUid: 'k1',
+        completedAt: 20,
+        undoneAt: null,
+        undoneByUid: null,
+      })
+    );
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await deleteDoc(doc(ctx.firestore(), `households/h1/taskCompletions/${today}_t1`));
+    });
+
+    // Now make -1 completed by k1 too (3-day streak: -3, -2, -1)
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const d1 = shiftIsoDate(today, -1);
+      await setDoc(doc(ctx.firestore(), `households/h1/taskCompletions/${d1}_t1`), {
+        id: `${d1}_t1`,
+        taskId: 't1',
+        categoryId: 'c_gen',
+        assignedKidId: null,
+        date: d1,
+        status: 'completed',
+        completedByUid: 'k1',
+        markedByUid: 'k1',
+        completedAt: 10,
+        undoneAt: null,
+        undoneByUid: null,
+      });
+    });
+
+    // Sibling k2 is still allowed
+    await assertSucceeds(
+      setDoc(doc(k2Db, `households/h1/taskCompletions/${today}_t1`), {
+        id: `${today}_t1`,
+        taskId: 't1',
+        categoryId: 'c_gen',
+        assignedKidId: null,
+        date: today,
+        status: 'completed',
+        completedByUid: 'k2',
+        markedByUid: 'k2',
+        completedAt: 20,
+        undoneAt: null,
+        undoneByUid: null,
+      })
+    );
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await deleteDoc(doc(ctx.firestore(), `households/h1/taskCompletions/${today}_t1`));
+    });
+
+    // Home Manager p1 override is allowed
+    await assertSucceeds(
+      setDoc(doc(p1Db, `households/h1/taskCompletions/${today}_t1`), {
+        id: `${today}_t1`,
+        taskId: 't1',
+        categoryId: 'c_gen',
+        assignedKidId: null,
+        date: today,
+        status: 'completed',
+        completedByUid: 'p1',
+        markedByUid: 'p1',
+        completedAt: 20,
+        undoneAt: null,
+        undoneByUid: null,
+      })
+    );
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await deleteDoc(doc(ctx.firestore(), `households/h1/taskCompletions/${today}_t1`));
+    });
+
+    // Marking day -2 as undone breaks k1's streak -> k1 allowed
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const d2 = shiftIsoDate(today, -2);
+      await updateDoc(doc(ctx.firestore(), `households/h1/taskCompletions/${d2}_t1`), {
+        status: 'undone',
+      });
+    });
+    await assertSucceeds(
+      setDoc(doc(k1Db, `households/h1/taskCompletions/${today}_t1`), {
+        id: `${today}_t1`,
+        taskId: 't1',
+        categoryId: 'c_gen',
+        assignedKidId: null,
+        date: today,
+        status: 'completed',
+        completedByUid: 'k1',
+        markedByUid: 'k1',
+        completedAt: 20,
+        undoneAt: null,
+        undoneByUid: null,
+      })
+    );
+
+    // Personal task t_p1 completed 3 consecutive prior days -> still allowed for k1
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      for (const offset of [1, 2, 3]) {
+        const d = shiftIsoDate(today, -offset);
+        await setDoc(doc(db, `households/h1/taskCompletions/${d}_t_p1`), {
+          id: `${d}_t_p1`,
+          taskId: 't_p1',
+          categoryId: 'c_k1',
+          assignedKidId: 'k1',
+          date: d,
+          status: 'completed',
+          completedByUid: 'k1',
+          markedByUid: 'k1',
+          completedAt: 10,
+          undoneAt: null,
+          undoneByUid: null,
+        });
+      }
+    });
+    await assertSucceeds(
+      setDoc(doc(k1Db, `households/h1/taskCompletions/${today}_t_p1`), {
+        id: `${today}_t_p1`,
+        taskId: 't_p1',
+        categoryId: 'c_k1',
+        assignedKidId: 'k1',
+        date: today,
+        status: 'completed',
+        completedByUid: 'k1',
+        markedByUid: 'k1',
+        completedAt: 20,
+        undoneAt: null,
+        undoneByUid: null,
+      })
+    );
+  });
+
+  it('computes prior dates accurately on shifted isTodayWindow (±14h) boundary dates', async () => {
+    const k1Db = testEnv
+      .authenticatedContext('k1', { email: 'kid1@family.test' })
+      .firestore();
+    const shiftedToday = shiftedTodayWindowStr();
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      for (const offset of [1, 2, 3]) {
+        const d = shiftIsoDate(shiftedToday, -offset);
+        await setDoc(doc(db, `households/h1/taskCompletions/${d}_t1`), {
+          id: `${d}_t1`,
+          taskId: 't1',
+          categoryId: 'c_gen',
+          assignedKidId: null,
+          date: d,
+          status: 'completed',
+          completedByUid: 'k1',
+          markedByUid: 'k1',
+          completedAt: 10,
+          undoneAt: null,
+          undoneByUid: null,
+        });
+      }
+    });
+
+    await assertFails(
+      setDoc(doc(k1Db, `households/h1/taskCompletions/${shiftedToday}_t1`), {
+        id: `${shiftedToday}_t1`,
+        taskId: 't1',
+        categoryId: 'c_gen',
+        assignedKidId: null,
+        date: shiftedToday,
+        status: 'completed',
+        completedByUid: 'k1',
+        markedByUid: 'k1',
+        completedAt: 20,
+        undoneAt: null,
+        undoneByUid: null,
+      })
+    );
   });
 });

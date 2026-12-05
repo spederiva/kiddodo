@@ -36,6 +36,22 @@ service cloud.firestore {
       return get(userPath(request.auth.uid)).data;
     }
 
+    // Single-get membership helpers for taskCompletions writes (saves 1 exists() call
+    // toward Firestore's 10-access limit; missing user doc fails closed to DENY).
+    function isCompletionManager(hid) {
+      return isSignedIn()
+        && myUser().householdId == hid
+        && myUser().deletedAt == null
+        && myUser().role == 'home_manager';
+    }
+
+    function isCompletionKid(hid) {
+      return isSignedIn()
+        && myUser().householdId == hid
+        && myUser().deletedAt == null
+        && myUser().role == 'kid';
+    }
+
     function isActiveMember(hid) {
       return hasUserDoc()
         && myUser().householdId == hid
@@ -66,6 +82,70 @@ service cloud.firestore {
           || dateStr == formatUtcDate(request.time - duration.value(14, 'h'))
           || dateStr == formatUtcDate(request.time + duration.value(14, 'h'))
         );
+    }
+
+    function validConsecutiveDaysSetting(data) {
+      return !('maxConsecutiveTaskDays' in data)
+        || (
+          data.maxConsecutiveTaskDays is int
+          && data.maxConsecutiveTaskDays >= 0
+          && data.maxConsecutiveTaskDays <= 30
+        );
+    }
+
+    function todayWindowBaseTs(dateStr) {
+      return dateStr == formatUtcDate(request.time)
+        ? request.time
+        : (
+          dateStr == formatUtcDate(request.time - duration.value(14, 'h'))
+            ? (request.time - duration.value(14, 'h'))
+            : (request.time + duration.value(14, 'h'))
+        );
+    }
+
+    function priorDateStr(baseTs, daysAgo) {
+      return formatUtcDate(baseTs - duration.value(daysAgo * 24, 'h'));
+    }
+
+    function completedByMeOn(hid, taskId, dStr) {
+      let p = /databases/$(database)/documents/households/$(hid)/taskCompletions/$(dStr + '_' + taskId);
+      return exists(p)
+        && get(p).data.status == 'completed'
+        && get(p).data.completedByUid == request.auth.uid;
+    }
+
+    function householdCooldownLimit(hid) {
+      let h = get(/databases/$(database)/documents/households/$(hid)).data;
+      return ('maxConsecutiveTaskDays' in h && h.maxConsecutiveTaskDays is int)
+        ? h.maxConsecutiveTaskDays
+        : 3;
+    }
+
+    function isGeneralCategory(hid, catId) {
+      return get(/databases/$(database)/documents/households/$(hid)/categories/$(catId)).data.assignedKidId == null;
+    }
+
+    function isGeneralTask(hid, taskId) {
+      let catId = get(/databases/$(database)/documents/households/$(hid)/taskTemplates/$(taskId)).data.categoryId;
+      return isGeneralCategory(hid, catId);
+    }
+
+    function isLockedByConsecutiveDays(hid, taskId, dateStr, limit) {
+      let baseTs = todayWindowBaseTs(dateStr);
+      return completedByMeOn(hid, taskId, priorDateStr(baseTs, 1))
+        && (limit < 2 || completedByMeOn(hid, taskId, priorDateStr(baseTs, 2)))
+        && (limit < 3 || completedByMeOn(hid, taskId, priorDateStr(baseTs, 3)));
+    }
+
+    // Firestore single-document rules allow at most 10 get()/exists() calls:
+    // users(1) + households(1) + taskTemplates(1) + categories(1) + up to 3 * (exists+get)(6) = 10.
+    // Limits 4..30 short-circuit here and are enforced atomically in completeTaskTransactional.
+    function notOnConsecutiveCooldown(hid, taskId, dateStr) {
+      let limit = householdCooldownLimit(hid);
+      return limit <= 0
+        || limit > 3
+        || !isGeneralTask(hid, taskId)
+        || !isLockedByConsecutiveDays(hid, taskId, dateStr, limit);
     }
 
     function validInviteRedemption(userData) {
@@ -210,8 +290,9 @@ service cloud.firestore {
     match /households/{hid} {
       allow get: if isSystemAdmin() || isActiveMember(hid);
       allow list: if isSystemAdmin();
-      allow create: if isSystemAdmin();
-      allow update: if isSystemAdmin() || isHomeManager(hid);
+      allow create: if isSystemAdmin() && validConsecutiveDaysSetting(request.resource.data);
+      allow update: if (isSystemAdmin() || isHomeManager(hid))
+        && validConsecutiveDaysSetting(request.resource.data);
       allow delete: if false;
 
       match /categories/{catId} {
@@ -230,21 +311,22 @@ service cloud.firestore {
         allow read: if isActiveMember(hid);
         allow create: if completionId == (request.resource.data.date + '_' + request.resource.data.taskId)
           && (
-            isHomeManager(hid)
+            isCompletionManager(hid)
             || (
-              isKid(hid)
+              isCompletionKid(hid)
               && isTodayWindow(request.resource.data.date)
               && request.resource.data.status == 'completed'
               && request.resource.data.completedByUid == request.auth.uid
               && request.resource.data.markedByUid == request.auth.uid
+              && notOnConsecutiveCooldown(hid, request.resource.data.taskId, request.resource.data.date)
             )
           );
         allow update: if request.resource.data.date == resource.data.date
           && request.resource.data.taskId == resource.data.taskId
           && (
-            isHomeManager(hid)
+            isCompletionManager(hid)
             || (
-              isKid(hid)
+              isCompletionKid(hid)
               && isTodayWindow(resource.data.date)
               && (
                 (
@@ -258,6 +340,7 @@ service cloud.firestore {
                   && request.resource.data.status == 'completed'
                   && request.resource.data.completedByUid == request.auth.uid
                   && request.resource.data.markedByUid == request.auth.uid
+                  && notOnConsecutiveCooldown(hid, resource.data.taskId, resource.data.date)
                 )
               )
             )

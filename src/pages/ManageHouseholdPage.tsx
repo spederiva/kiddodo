@@ -14,6 +14,11 @@ import { Button } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
 import { useAuth } from '../contexts/AuthContext';
 import { useHousehold } from '../contexts/HouseholdContext';
+import {
+  DEFAULT_MAX_CONSECUTIVE_TASK_DAYS,
+  MAX_CONSECUTIVE_TASK_DAYS_UPPER_BOUND,
+  resolveMaxConsecutiveTaskDays,
+} from '../domain/consecutiveLimit';
 import { useI18n } from '../i18n/I18nContext';
 import {
   CATEGORY_COLORS,
@@ -102,6 +107,9 @@ export function ManageHouseholdPage() {
   const [hLang, setHLang] = useState('en');
   const [hTimezone, setHTimezone] = useState('UTC');
   const [hWorkweek, setHWorkweek] = useState<number[]>([0, 1, 2, 3, 4]);
+  const [hMaxConsecutiveDays, setHMaxConsecutiveDays] = useState<number>(
+    DEFAULT_MAX_CONSECUTIVE_TASK_DAYS
+  );
   const [savingSettings, setSavingSettings] = useState(false);
 
   useEffect(() => {
@@ -110,6 +118,7 @@ export function ManageHouseholdPage() {
     setHLang(household.defaultLang);
     setHTimezone(household.timezone);
     setHWorkweek(household.workweekDays);
+    setHMaxConsecutiveDays(resolveMaxConsecutiveTaskDays(household.maxConsecutiveTaskDays));
   }, [household]);
 
   useEffect(() => {
@@ -278,6 +287,7 @@ export function ManageHouseholdPage() {
           defaultLang: hLang,
           timezone: hTimezone.trim() || 'UTC',
           workweekDays: hWorkweek,
+          maxConsecutiveTaskDays: resolveMaxConsecutiveTaskDays(hMaxConsecutiveDays),
         },
         actor
       );
@@ -692,6 +702,59 @@ export function ManageHouseholdPage() {
                       </button>
                     );
                   })}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="household-max-consecutive-days"
+                    className="text-sm font-medium text-[#0C3B56]"
+                  >
+                    {t('manage.maxConsecutiveDaysLabel')}
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {[
+                      { value: 0, label: t('manage.maxConsecutiveDaysUnlimited') },
+                      { value: 2, label: '2' },
+                      { value: 3, label: t('manage.maxConsecutiveDaysDefault') },
+                      { value: 5, label: '5' },
+                    ].map((preset) => (
+                      <button
+                        key={preset.value}
+                        type="button"
+                        onClick={() => setHMaxConsecutiveDays(preset.value)}
+                        className={`text-xs px-2.5 py-1 rounded-full border transition-colors ${
+                          hMaxConsecutiveDays === preset.value
+                            ? 'bg-[#0C3B56] text-white border-[#0C3B56]'
+                            : 'border-[#DCE7E7] bg-[#F7FAFA] text-[#0C3B56] hover:bg-[#EEF5F5]'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                  <input
+                    id="household-max-consecutive-days"
+                    type="number"
+                    min={0}
+                    max={MAX_CONSECUTIVE_TASK_DAYS_UPPER_BOUND}
+                    value={hMaxConsecutiveDays}
+                    onChange={(e) => {
+                      const parsed = Number(e.target.value);
+                      setHMaxConsecutiveDays(
+                        e.target.value === '' || Number.isNaN(parsed)
+                          ? 0
+                          : resolveMaxConsecutiveTaskDays(parsed)
+                      );
+                    }}
+                    className="w-28 min-h-[44px] px-3 rounded-[12px] border border-[#DCE7E7] bg-white text-[#0C3B56] font-medium"
+                  />
+                  <p className="text-xs text-[#4E626E] leading-relaxed">
+                    {t('manage.maxConsecutiveDaysHelp')}
+                  </p>
                 </div>
               </div>
 

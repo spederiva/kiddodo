@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
   ChevronUp,
+  Clock,
+  Info,
   MessageSquare,
   PartyPopper,
   RotateCcw,
@@ -14,6 +16,10 @@ import { TaskCommentsSheet } from '../components/TaskCommentsSheet';
 import { Button } from '../components/ui/Button';
 import { useAuth } from '../contexts/AuthContext';
 import { useHousehold } from '../contexts/HouseholdContext';
+import {
+  getLookbackStartDate,
+  resolveMaxConsecutiveTaskDays,
+} from '../domain/consecutiveLimit';
 import { formatDisplayDate } from '../domain/dateUtils';
 import { buildKidDayView, VisibleTaskItem } from '../domain/taskVisibility';
 import { useI18n } from '../i18n/I18nContext';
@@ -32,6 +38,7 @@ export function TodayPage() {
   const { t, lang } = useI18n();
 
   const [completions, setCompletions] = useState<TaskCompletion[]>([]);
+  const latestCompletionsRef = useRef<TaskCompletion[]>([]);
   const [comments, setComments] = useState<TaskComment[]>([]);
   const [selectedKidUid, setSelectedKidUid] = useState<string>('');
   const [showCompleted, setShowCompleted] = useState(true);
@@ -40,6 +47,11 @@ export function TodayPage() {
   const [commentTarget, setCommentTarget] = useState<{ id: string; title: string } | null>(null);
 
   const isManager = profile?.role === 'home_manager';
+  const maxConsecutiveDays = resolveMaxConsecutiveTaskDays(household?.maxConsecutiveTaskDays);
+  const lookbackStartDate = useMemo(
+    () => getLookbackStartDate(todayDateStr, maxConsecutiveDays),
+    [todayDateStr, maxConsecutiveDays]
+  );
 
   useEffect(() => {
     if (!profile) return;
@@ -54,16 +66,19 @@ export function TodayPage() {
     if (!household) return;
     const unsubComp = subscribeCompletionsForDateRange(
       household.id,
+      lookbackStartDate,
       todayDateStr,
-      todayDateStr,
-      setCompletions
+      (list) => {
+        latestCompletionsRef.current = list;
+        setCompletions(list);
+      }
     );
     const unsubComm = subscribeCommentsForDate(household.id, todayDateStr, setComments);
     return () => {
       unsubComp();
       unsubComm();
     };
-  }, [household, todayDateStr]);
+  }, [household, lookbackStartDate, todayDateStr]);
 
   const memberByUid = useMemo(() => {
     const m = new Map(members.map((u) => [u.uid, u]));
@@ -92,8 +107,9 @@ export function TodayPage() {
       completions,
       workweekDays: household.workweekDays,
       timezone: household.timezone,
+      maxConsecutiveTaskDays: maxConsecutiveDays,
     });
-  }, [household, profile, activeKidUid, todayDateStr, categories, tasks, completions]);
+  }, [household, profile, activeKidUid, todayDateStr, categories, tasks, completions, maxConsecutiveDays]);
 
   if (!household || !profile || !dayView) {
     return <p className="text-[#4E626E] py-8 text-center">{t('common.loading')}</p>;
@@ -102,6 +118,7 @@ export function TodayPage() {
   const targetUser = memberByUid.get(activeKidUid) ?? profile;
 
   const handleComplete = async (item: VisibleTaskItem) => {
+    if (!item.canComplete) return;
     setBusyTaskId(item.task.id);
     setToastMsg(null);
     try {
@@ -113,11 +130,17 @@ export function TodayPage() {
         date: todayDateStr,
         actor: { uid: profile.uid, displayName: profile.displayName },
         completedForUid,
+        actorRole: profile.role ?? 'kid',
       });
       if (result === 'already_completed') {
-        const currentComp = completions.find((c) => c.taskId === item.task.id);
+        const currentComp = latestCompletionsRef.current.find(
+          (c) =>
+            c.date === todayDateStr && c.taskId === item.task.id && c.status === 'completed'
+        );
         const byName = memberByUid.get(currentComp?.completedByUid ?? '')?.displayName ?? '';
         setToastMsg(t('today.alreadyDoneBy', { name: byName }));
+      } else if (result === 'cooldown_locked') {
+        setToastMsg(t('today.cooldownToast'));
       }
     } finally {
       setBusyTaskId(null);
@@ -142,12 +165,19 @@ export function TodayPage() {
   const renderTaskCard = (item: VisibleTaskItem) => {
     const color = CATEGORY_COLORS[item.category.color] ?? CATEGORY_COLORS.teal;
     const cCount = commentCountByTask.get(item.task.id) ?? 0;
+    const isKidLocked = item.isCooldownLocked && !item.canComplete;
+    const isManagerOverrideNotice = item.isCooldownLocked && item.canComplete;
 
     return (
       <div
         key={item.task.id}
-        className="kd-card kd-card-interactive overflow-hidden flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 sm:p-5"
-        style={{ backgroundColor: color.surfaceBg, borderColor: color.border }}
+        className={`kd-card overflow-hidden flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 sm:p-5 ${
+          isKidLocked ? 'opacity-80' : 'kd-card-interactive'
+        }`}
+        style={{
+          backgroundColor: isKidLocked ? '#F7FAFA' : color.surfaceBg,
+          borderColor: isKidLocked ? '#DCE7E7' : color.border,
+        }}
       >
         <div className="min-w-0 flex-1 space-y-1.5">
           <div className="flex items-center flex-wrap gap-2">
@@ -164,6 +194,12 @@ export function TodayPage() {
                 <span>{t('today.familyTasks')}</span>
               </span>
             )}
+            {isKidLocked && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[12px] font-medium bg-[#FEF3C7] text-[#854D0E] border border-[#FDE68A]">
+                <Clock className="w-3 h-3" />
+                <span>{t('today.cooldownKidBadge', { count: item.priorConsecutiveDays })}</span>
+              </span>
+            )}
           </div>
 
           <h3 className="text-[18px] font-semibold text-[#0C3B56] leading-snug">
@@ -171,6 +207,22 @@ export function TodayPage() {
           </h3>
           {item.task.description && (
             <p className="text-[15px] text-[#4E626E] leading-relaxed">{item.task.description}</p>
+          )}
+          {isKidLocked && (
+            <p className="text-[14px] text-[#854D0E] font-medium">
+              {t('today.cooldownKidNotice', { count: item.priorConsecutiveDays })}
+            </p>
+          )}
+          {isManagerOverrideNotice && (
+            <p className="inline-flex items-center gap-1.5 text-[13px] text-[#4E626E] bg-white/85 border border-[#DCE7E7] rounded-[10px] px-2.5 py-1">
+              <Info className="w-3.5 h-3.5 shrink-0 text-[#0C3B56]" />
+              <span>
+                {t('today.cooldownManagerNotice', {
+                  name: targetUser.displayName,
+                  count: item.priorConsecutiveDays,
+                })}
+              </span>
+            </p>
           )}
         </div>
 
@@ -189,7 +241,7 @@ export function TodayPage() {
             type="button"
             variant="primary"
             size="lg"
-            disabled={busyTaskId === item.task.id}
+            disabled={busyTaskId === item.task.id || !item.canComplete}
             onClick={() => handleComplete(item)}
             className="flex-1 sm:flex-initial"
           >

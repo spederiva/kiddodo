@@ -3,6 +3,10 @@ import { Check, Circle, PartyPopper, Users } from 'lucide-react';
 import { AvatarIcon } from '../assets/avatars/avatars';
 import { useHousehold } from '../contexts/HouseholdContext';
 import { computeFamilyDaySnapshot } from '../domain/analytics';
+import {
+  getLookbackStartDate,
+  resolveMaxConsecutiveTaskDays,
+} from '../domain/consecutiveLimit';
 import { formatDisplayDate } from '../domain/dateUtils';
 import { useI18n } from '../i18n/I18nContext';
 import { CATEGORY_COLORS } from '../lib/categoryColors';
@@ -14,15 +18,21 @@ export function FamilyDashboardPage() {
   const { t, lang } = useI18n();
   const [completions, setCompletions] = useState<TaskCompletion[]>([]);
 
+  const maxConsecutiveDays = resolveMaxConsecutiveTaskDays(household?.maxConsecutiveTaskDays);
+  const lookbackStartDate = useMemo(
+    () => getLookbackStartDate(todayDateStr, maxConsecutiveDays),
+    [todayDateStr, maxConsecutiveDays]
+  );
+
   useEffect(() => {
     if (!household) return;
     return subscribeCompletionsForDateRange(
       household.id,
-      todayDateStr,
+      lookbackStartDate,
       todayDateStr,
       setCompletions
     );
-  }, [household, todayDateStr]);
+  }, [household, lookbackStartDate, todayDateStr]);
 
   const memberByUid = useMemo(() => new Map(members.map((m) => [m.uid, m])), [members]);
 
@@ -36,8 +46,9 @@ export function FamilyDashboardPage() {
       completions,
       workweekDays: household.workweekDays,
       timezone: household.timezone,
+      maxConsecutiveTaskDays: maxConsecutiveDays,
     });
-  }, [household, todayDateStr, kids, categories, tasks, completions]);
+  }, [household, todayDateStr, kids, categories, tasks, completions, maxConsecutiveDays]);
 
   if (!household || !snapshot) {
     return <p className="text-[#4E626E] py-8 text-center">{t('common.loading')}</p>;

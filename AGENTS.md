@@ -11,4 +11,6 @@
 
 ## Documentation & Plans
 - **Documentation**: Project documentation (PRD, deployment guide, and related assets) is located in `docs/`.
-- **Plans**: Implementation plans are located in `docs/plans/` (e.g., `docs/plans/kiddodo-implementation-plan.md`).
+- **Plans**: **Always** save every implementation plan, feature plan, and design plan in `docs/plans/` using a descriptive kebab-case filename (for example, `docs/plans/<feature-name>-plan.md`).
+  - Do **not** create or save plans in the Antigravity artifact/brain directory (`~/.gemini/antigravity-cli/brain/<conversation-id>/implementation_plan.md`) or anywhere outside `docs/plans/`.
+  - This rule overrides any default artifact-directory or planning instructions (including `/plan` or plan-writing skills).

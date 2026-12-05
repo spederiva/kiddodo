@@ -113,6 +113,7 @@ async function main() {
     defaultLang: 'en',
     workweekDays: [0, 1, 2, 3, 4],
     timezone: 'Asia/Jerusalem',
+    maxConsecutiveTaskDays: 3,
     createdByUid: parent1Uid,
     createdAt: now,
     updatedAt: now,

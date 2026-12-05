@@ -11,6 +11,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import { resolveMaxConsecutiveTaskDays } from '../domain/consecutiveLimit';
 import { AuditLog, Household, UserProfile, UserRole } from '../types/models';
 import { logAuditEvent } from './auditService';
 
@@ -19,6 +20,7 @@ export async function createHousehold(input: {
   defaultLang: string;
   workweekDays: number[];
   timezone: string;
+  maxConsecutiveTaskDays?: number;
   createdByUid: string;
   actorName: string;
 }): Promise<Household> {
@@ -30,6 +32,7 @@ export async function createHousehold(input: {
     defaultLang: input.defaultLang,
     workweekDays: input.workweekDays,
     timezone: input.timezone,
+    maxConsecutiveTaskDays: resolveMaxConsecutiveTaskDays(input.maxConsecutiveTaskDays),
     createdByUid: input.createdByUid,
     createdAt: now,
     updatedAt: now,
@@ -66,11 +69,20 @@ export function subscribeHousehold(
 
 export async function updateHouseholdSettings(
   householdId: string,
-  patch: Partial<Pick<Household, 'name' | 'defaultLang' | 'workweekDays' | 'timezone'>>,
+  patch: Partial<
+    Pick<Household, 'name' | 'defaultLang' | 'workweekDays' | 'timezone' | 'maxConsecutiveTaskDays'>
+  >,
   actor: { uid: string; displayName: string }
 ): Promise<void> {
+  const normalizedPatch =
+    'maxConsecutiveTaskDays' in patch
+      ? {
+          ...patch,
+          maxConsecutiveTaskDays: resolveMaxConsecutiveTaskDays(patch.maxConsecutiveTaskDays),
+        }
+      : patch;
   await updateDoc(doc(db, 'households', householdId), {
-    ...patch,
+    ...normalizedPatch,
     updatedAt: Date.now(),
   });
   await logAuditEvent(householdId, {

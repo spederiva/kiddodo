@@ -12,6 +12,8 @@ import {
   where,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import { resolveMaxConsecutiveTaskDays } from '../domain/consecutiveLimit';
+import { shiftDate } from '../domain/dateUtils';
 import {
   Category,
   CategoryColor,
@@ -19,6 +21,7 @@ import {
   TaskCompletion,
   TaskRecurrence,
   TaskTemplate,
+  UserRole,
 } from '../types/models';
 import { logAuditEvent } from './auditService';
 
@@ -287,8 +290,9 @@ export async function completeTaskTransactional(input: {
   date: string;
   actor: { uid: string; displayName: string };
   completedForUid?: string;
-}): Promise<'completed' | 'already_completed'> {
-  const { householdId, task, category, date, actor, completedForUid } = input;
+  actorRole?: UserRole;
+}): Promise<'completed' | 'already_completed' | 'cooldown_locked'> {
+  const { householdId, task, category, date, actor, completedForUid, actorRole } = input;
   const completionId = `${date}_${task.id}`;
   const ref = doc(db, 'households', householdId, 'taskCompletions', completionId);
 
@@ -296,6 +300,42 @@ export async function completeTaskTransactional(input: {
     const snap = await tx.get(ref);
     if (snap.exists() && snap.data().status === 'completed') {
       return 'already_completed' as const;
+    }
+
+    const targetUid = completedForUid ?? actor.uid;
+
+    if (actorRole === 'kid' && category.assignedKidId === null) {
+      const hhRef = doc(db, 'households', householdId);
+      const hhSnap = await tx.get(hhRef);
+      const limit = resolveMaxConsecutiveTaskDays(
+        hhSnap.exists() ? (hhSnap.data().maxConsecutiveTaskDays as number | undefined) : undefined
+      );
+
+      if (limit > 0) {
+        const priorSnaps = await Promise.all(
+          Array.from({ length: limit }, (_, idx) => {
+            const priorDate = shiftDate(date, -(idx + 1));
+            const priorRef = doc(
+              db,
+              'households',
+              householdId,
+              'taskCompletions',
+              `${priorDate}_${task.id}`
+            );
+            return tx.get(priorRef);
+          })
+        );
+
+        const allPriorDoneByKid = priorSnaps.every(
+          (pSnap) =>
+            pSnap.exists() &&
+            pSnap.data().status === 'completed' &&
+            pSnap.data().completedByUid === targetUid
+        );
+        if (allPriorDoneByKid) {
+          return 'cooldown_locked' as const;
+        }
+      }
     }
 
     const now = Date.now();
@@ -306,7 +346,7 @@ export async function completeTaskTransactional(input: {
       assignedKidId: category.assignedKidId,
       date,
       status: 'completed',
-      completedByUid: completedForUid ?? actor.uid,
+      completedByUid: targetUid,
       markedByUid: actor.uid,
       completedAt: now,
       undoneAt: null,

@@ -37,6 +37,7 @@ export interface Household {
   defaultLang: string;
   workweekDays: number[]; // e.g. [0,1,2,3,4] or [1,2,3,4,5]
   timezone: string;
+  maxConsecutiveTaskDays?: number; // Default: 3; 0 = no limit (General tasks only)
   createdByUid: string;
   createdAt: number;
   updatedAt: number;

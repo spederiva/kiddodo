@@ -107,8 +107,8 @@ export function ManageHouseholdPage() {
   const [hLang, setHLang] = useState('en');
   const [hTimezone, setHTimezone] = useState('UTC');
   const [hWorkweek, setHWorkweek] = useState<number[]>([0, 1, 2, 3, 4]);
-  const [hMaxConsecutiveDays, setHMaxConsecutiveDays] = useState<number>(
-    DEFAULT_MAX_CONSECUTIVE_TASK_DAYS
+  const [hMaxConsecutiveDays, setHMaxConsecutiveDays] = useState<string>(
+    String(DEFAULT_MAX_CONSECUTIVE_TASK_DAYS)
   );
   const [savingSettings, setSavingSettings] = useState(false);
 
@@ -118,7 +118,7 @@ export function ManageHouseholdPage() {
     setHLang(household.defaultLang);
     setHTimezone(household.timezone);
     setHWorkweek(household.workweekDays);
-    setHMaxConsecutiveDays(resolveMaxConsecutiveTaskDays(household.maxConsecutiveTaskDays));
+    setHMaxConsecutiveDays(String(resolveMaxConsecutiveTaskDays(household.maxConsecutiveTaskDays)));
   }, [household]);
 
   useEffect(() => {
@@ -276,10 +276,23 @@ export function ManageHouseholdPage() {
     setTimeout(() => setCopiedToken(null), 2000);
   };
 
+  const resolveMaxConsecutiveDaysInput = (raw: string): number => {
+    const trimmed = raw.trim();
+    if (trimmed === '') {
+      return resolveMaxConsecutiveTaskDays(household.maxConsecutiveTaskDays);
+    }
+    const parsed = Number(trimmed);
+    return Number.isNaN(parsed)
+      ? resolveMaxConsecutiveTaskDays(household.maxConsecutiveTaskDays)
+      : resolveMaxConsecutiveTaskDays(parsed);
+  };
+
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingSettings(true);
     try {
+      const normalizedMaxDays = resolveMaxConsecutiveDaysInput(hMaxConsecutiveDays);
+      setHMaxConsecutiveDays(String(normalizedMaxDays));
       await updateHouseholdSettings(
         household.id,
         {
@@ -287,7 +300,7 @@ export function ManageHouseholdPage() {
           defaultLang: hLang,
           timezone: hTimezone.trim() || 'UTC',
           workweekDays: hWorkweek,
-          maxConsecutiveTaskDays: resolveMaxConsecutiveTaskDays(hMaxConsecutiveDays),
+          maxConsecutiveTaskDays: normalizedMaxDays,
         },
         actor
       );
@@ -719,20 +732,25 @@ export function ManageHouseholdPage() {
                       { value: 2, label: '2' },
                       { value: 3, label: t('manage.maxConsecutiveDaysDefault') },
                       { value: 5, label: '5' },
-                    ].map((preset) => (
-                      <button
-                        key={preset.value}
-                        type="button"
-                        onClick={() => setHMaxConsecutiveDays(preset.value)}
-                        className={`text-xs px-2.5 py-1 rounded-full border transition-colors ${
-                          hMaxConsecutiveDays === preset.value
-                            ? 'bg-[#0C3B56] text-white border-[#0C3B56]'
-                            : 'border-[#DCE7E7] bg-[#F7FAFA] text-[#0C3B56] hover:bg-[#EEF5F5]'
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
+                    ].map((preset) => {
+                      const isActive =
+                        hMaxConsecutiveDays.trim() !== '' &&
+                        Number(hMaxConsecutiveDays) === preset.value;
+                      return (
+                        <button
+                          key={preset.value}
+                          type="button"
+                          onClick={() => setHMaxConsecutiveDays(String(preset.value))}
+                          className={`text-xs px-2.5 py-1 rounded-full border transition-colors ${
+                            isActive
+                              ? 'bg-[#0C3B56] text-white border-[#0C3B56]'
+                              : 'border-[#DCE7E7] bg-[#F7FAFA] text-[#0C3B56] hover:bg-[#EEF5F5]'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
                 <div className="flex flex-col sm:flex-row sm:items-center gap-3">
@@ -742,14 +760,12 @@ export function ManageHouseholdPage() {
                     min={0}
                     max={MAX_CONSECUTIVE_TASK_DAYS_UPPER_BOUND}
                     value={hMaxConsecutiveDays}
-                    onChange={(e) => {
-                      const parsed = Number(e.target.value);
+                    onChange={(e) => setHMaxConsecutiveDays(e.target.value)}
+                    onBlur={() =>
                       setHMaxConsecutiveDays(
-                        e.target.value === '' || Number.isNaN(parsed)
-                          ? 0
-                          : resolveMaxConsecutiveTaskDays(parsed)
-                      );
-                    }}
+                        String(resolveMaxConsecutiveDaysInput(hMaxConsecutiveDays))
+                      )
+                    }
                     className="w-28 min-h-[44px] px-3 rounded-[12px] border border-[#DCE7E7] bg-white text-[#0C3B56] font-medium"
                   />
                   <p className="text-xs text-[#4E626E] leading-relaxed">

@@ -93,59 +93,26 @@ service cloud.firestore {
         );
     }
 
-    function todayWindowBaseTs(dateStr) {
-      return dateStr == formatUtcDate(request.time)
-        ? request.time
-        : (
-          dateStr == formatUtcDate(request.time - duration.value(14, 'h'))
-            ? (request.time - duration.value(14, 'h'))
-            : (request.time + duration.value(14, 'h'))
+    function validDifficultyTierLimit(val) {
+      return val is int && val >= 0 && val <= 30;
+    }
+
+    function validDifficultyCooldownLimits(data) {
+      return !('difficultyCooldownLimits' in data)
+        || (
+          data.difficultyCooldownLimits is map
+          && data.difficultyCooldownLimits.keys().hasOnly(['easy', 'medium', 'hard'])
+          && data.difficultyCooldownLimits.keys().hasAll(['easy', 'medium', 'hard'])
+          && validDifficultyTierLimit(data.difficultyCooldownLimits.easy)
+          && validDifficultyTierLimit(data.difficultyCooldownLimits.medium)
+          && validDifficultyTierLimit(data.difficultyCooldownLimits.hard)
         );
     }
 
-    function priorDateStr(baseTs, daysAgo) {
-      return formatUtcDate(baseTs - duration.value(daysAgo * 24, 'h'));
-    }
-
-    function completedByMeOn(hid, taskId, dStr) {
-      let p = /databases/$(database)/documents/households/$(hid)/taskCompletions/$(dStr + '_' + taskId);
-      return exists(p)
-        && get(p).data.status == 'completed'
-        && get(p).data.completedByUid == request.auth.uid;
-    }
-
-    function householdCooldownLimit(hid) {
-      let h = get(/databases/$(database)/documents/households/$(hid)).data;
-      return ('maxConsecutiveTaskDays' in h && h.maxConsecutiveTaskDays is int)
-        ? h.maxConsecutiveTaskDays
-        : 3;
-    }
-
-    function isGeneralCategory(hid, catId) {
-      return get(/databases/$(database)/documents/households/$(hid)/categories/$(catId)).data.assignedKidId == null;
-    }
-
-    function isGeneralTask(hid, taskId) {
-      let catId = get(/databases/$(database)/documents/households/$(hid)/taskTemplates/$(taskId)).data.categoryId;
-      return isGeneralCategory(hid, catId);
-    }
-
-    function isLockedByConsecutiveDays(hid, taskId, dateStr, limit) {
-      let baseTs = todayWindowBaseTs(dateStr);
-      return completedByMeOn(hid, taskId, priorDateStr(baseTs, 1))
-        && (limit < 2 || completedByMeOn(hid, taskId, priorDateStr(baseTs, 2)))
-        && (limit < 3 || completedByMeOn(hid, taskId, priorDateStr(baseTs, 3)));
-    }
-
-    // Firestore single-document rules allow at most 10 get()/exists() calls:
-    // users(1) + households(1) + taskTemplates(1) + categories(1) + up to 3 * (exists+get)(6) = 10.
-    // Limits 4..30 short-circuit here and are enforced atomically in completeTaskTransactional.
-    function notOnConsecutiveCooldown(hid, taskId, dateStr) {
-      let limit = householdCooldownLimit(hid);
-      return limit <= 0
-        || limit > 3
-        || !isGeneralTask(hid, taskId)
-        || !isLockedByConsecutiveDays(hid, taskId, dateStr, limit);
+    function validOptionalDifficulty(data) {
+      return !('difficulty' in data)
+        || data.difficulty == null
+        || data.difficulty in ['easy', 'medium', 'hard'];
     }
 
     function validInviteRedemption(userData) {
@@ -290,9 +257,12 @@ service cloud.firestore {
     match /households/{hid} {
       allow get: if isSystemAdmin() || isActiveMember(hid);
       allow list: if isSystemAdmin();
-      allow create: if isSystemAdmin() && validConsecutiveDaysSetting(request.resource.data);
+      allow create: if isSystemAdmin()
+        && validConsecutiveDaysSetting(request.resource.data)
+        && validDifficultyCooldownLimits(request.resource.data);
       allow update: if (isSystemAdmin() || isHomeManager(hid))
-        && validConsecutiveDaysSetting(request.resource.data);
+        && validConsecutiveDaysSetting(request.resource.data)
+        && validDifficultyCooldownLimits(request.resource.data);
       allow delete: if false;
 
       match /categories/{catId} {
@@ -303,13 +273,15 @@ service cloud.firestore {
 
       match /taskTemplates/{taskId} {
         allow read: if isActiveMember(hid);
-        allow create, update: if isHomeManager(hid);
+        allow create, update: if isHomeManager(hid)
+          && validOptionalDifficulty(request.resource.data);
         allow delete: if isHomeManager(hid) && resource.data.deletedAt != null;
       }
 
       match /taskCompletions/{completionId} {
         allow read: if isActiveMember(hid);
         allow create: if completionId == (request.resource.data.date + '_' + request.resource.data.taskId)
+          && validOptionalDifficulty(request.resource.data)
           && (
             isCompletionManager(hid)
             || (
@@ -318,11 +290,11 @@ service cloud.firestore {
               && request.resource.data.status == 'completed'
               && request.resource.data.completedByUid == request.auth.uid
               && request.resource.data.markedByUid == request.auth.uid
-              && notOnConsecutiveCooldown(hid, request.resource.data.taskId, request.resource.data.date)
             )
           );
         allow update: if request.resource.data.date == resource.data.date
           && request.resource.data.taskId == resource.data.taskId
+          && validOptionalDifficulty(request.resource.data)
           && (
             isCompletionManager(hid)
             || (
@@ -340,7 +312,6 @@ service cloud.firestore {
                   && request.resource.data.status == 'completed'
                   && request.resource.data.completedByUid == request.auth.uid
                   && request.resource.data.markedByUid == request.auth.uid
-                  && notOnConsecutiveCooldown(hid, resource.data.taskId, resource.data.date)
                 )
               )
             )

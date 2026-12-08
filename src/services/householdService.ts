@@ -11,7 +11,6 @@ import {
   where,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { resolveMaxConsecutiveTaskDays } from '../domain/consecutiveLimit';
 import { resolveDifficultyCooldownLimits } from '../domain/difficultyCooldown';
 import {
   AuditLog,
@@ -79,27 +78,18 @@ export async function updateHouseholdSettings(
   patch: Partial<
     Pick<
       Household,
-      | 'name'
-      | 'defaultLang'
-      | 'workweekDays'
-      | 'timezone'
-      | 'difficultyCooldownLimits'
-      | 'maxConsecutiveTaskDays'
+      'name' | 'defaultLang' | 'workweekDays' | 'timezone' | 'difficultyCooldownLimits'
     >
   >,
   actor: { uid: string; displayName: string }
 ): Promise<void> {
-  const normalizedPatch = { ...patch };
-  if ('difficultyCooldownLimits' in patch) {
-    normalizedPatch.difficultyCooldownLimits = resolveDifficultyCooldownLimits(
-      patch.difficultyCooldownLimits
-    );
-  }
-  if ('maxConsecutiveTaskDays' in patch) {
-    normalizedPatch.maxConsecutiveTaskDays = resolveMaxConsecutiveTaskDays(
-      patch.maxConsecutiveTaskDays
-    );
-  }
+  const normalizedPatch =
+    'difficultyCooldownLimits' in patch
+      ? {
+          ...patch,
+          difficultyCooldownLimits: resolveDifficultyCooldownLimits(patch.difficultyCooldownLimits),
+        }
+      : patch;
   await updateDoc(doc(db, 'households', householdId), {
     ...normalizedPatch,
     updatedAt: Date.now(),

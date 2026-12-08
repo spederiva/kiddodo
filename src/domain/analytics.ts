@@ -164,8 +164,6 @@ export function computeFamilyDaySnapshot({
   workweekDays: number[];
   timezone?: string;
   difficultyCooldownLimits?: Partial<DifficultyCooldownLimits>;
-  /** @deprecated Transitional prop removed after page migration */
-  maxConsecutiveTaskDays?: number;
 }): FamilyDaySnapshot {
   const categoryById = new Map<string, Category>();
   for (const c of categories) categoryById.set(c.id, c);

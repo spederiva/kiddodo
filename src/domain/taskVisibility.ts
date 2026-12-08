@@ -51,8 +51,6 @@ export interface BuildKidDayViewInput {
   workweekDays: number[];
   timezone?: string;
   difficultyCooldownLimits?: Partial<DifficultyCooldownLimits>;
-  /** @deprecated Transitional prop removed after page migration */
-  maxConsecutiveTaskDays?: number;
 }
 
 export function buildKidDayView({

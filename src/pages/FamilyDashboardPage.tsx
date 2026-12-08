@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, Circle, PartyPopper, Users } from 'lucide-react';
 import { AvatarIcon } from '../assets/avatars/avatars';
+import { DifficultyIndicator } from '../components/DifficultyIndicator';
 import { useHousehold } from '../contexts/HouseholdContext';
 import { computeFamilyDaySnapshot } from '../domain/analytics';
 import {
   getLookbackStartDate,
-  resolveMaxConsecutiveTaskDays,
-} from '../domain/consecutiveLimit';
+  resolveDifficultyCooldownLimits,
+} from '../domain/difficultyCooldown';
 import { formatDisplayDate } from '../domain/dateUtils';
 import { useI18n } from '../i18n/I18nContext';
 import { CATEGORY_COLORS } from '../lib/categoryColors';
@@ -18,10 +19,13 @@ export function FamilyDashboardPage() {
   const { t, lang } = useI18n();
   const [completions, setCompletions] = useState<TaskCompletion[]>([]);
 
-  const maxConsecutiveDays = resolveMaxConsecutiveTaskDays(household?.maxConsecutiveTaskDays);
+  const difficultyCooldownLimits = useMemo(
+    () => resolveDifficultyCooldownLimits(household?.difficultyCooldownLimits),
+    [household?.difficultyCooldownLimits]
+  );
   const lookbackStartDate = useMemo(
-    () => getLookbackStartDate(todayDateStr, maxConsecutiveDays),
-    [todayDateStr, maxConsecutiveDays]
+    () => getLookbackStartDate(todayDateStr, difficultyCooldownLimits),
+    [todayDateStr, difficultyCooldownLimits]
   );
 
   useEffect(() => {
@@ -46,9 +50,9 @@ export function FamilyDashboardPage() {
       completions,
       workweekDays: household.workweekDays,
       timezone: household.timezone,
-      maxConsecutiveTaskDays: maxConsecutiveDays,
+      difficultyCooldownLimits,
     });
-  }, [household, todayDateStr, kids, categories, tasks, completions, maxConsecutiveDays]);
+  }, [household, todayDateStr, kids, categories, tasks, completions, difficultyCooldownLimits]);
 
   if (!household || !snapshot) {
     return <p className="text-[#4E626E] py-8 text-center">{t('common.loading')}</p>;
@@ -198,7 +202,10 @@ export function FamilyDashboardPage() {
                     >
                       {entry.task.title}
                     </div>
-                    <div className="text-[12px] text-[#4E626E]">{entry.category.name}</div>
+                    <div className="flex items-center gap-2 text-[12px] text-[#4E626E]">
+                      <span>{entry.category.name}</span>
+                      {entry.difficulty && <DifficultyIndicator difficulty={entry.difficulty} />}
+                    </div>
                   </div>
                 </div>
                 {completer && entry.isCompleted && (

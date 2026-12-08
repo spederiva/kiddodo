@@ -12,14 +12,15 @@ import {
 } from 'lucide-react';
 import { AvatarIcon } from '../assets/avatars/avatars';
 import { CategoryIcon } from '../components/CategoryIcon';
+import { DifficultyIndicator } from '../components/DifficultyIndicator';
 import { TaskCommentsSheet } from '../components/TaskCommentsSheet';
 import { Button } from '../components/ui/Button';
 import { useAuth } from '../contexts/AuthContext';
 import { useHousehold } from '../contexts/HouseholdContext';
 import {
   getLookbackStartDate,
-  resolveMaxConsecutiveTaskDays,
-} from '../domain/consecutiveLimit';
+  resolveDifficultyCooldownLimits,
+} from '../domain/difficultyCooldown';
 import { formatDisplayDate } from '../domain/dateUtils';
 import { buildKidDayView, VisibleTaskItem } from '../domain/taskVisibility';
 import { useI18n } from '../i18n/I18nContext';
@@ -47,10 +48,13 @@ export function TodayPage() {
   const [commentTarget, setCommentTarget] = useState<{ id: string; title: string } | null>(null);
 
   const isManager = profile?.role === 'home_manager';
-  const maxConsecutiveDays = resolveMaxConsecutiveTaskDays(household?.maxConsecutiveTaskDays);
+  const difficultyCooldownLimits = useMemo(
+    () => resolveDifficultyCooldownLimits(household?.difficultyCooldownLimits),
+    [household?.difficultyCooldownLimits]
+  );
   const lookbackStartDate = useMemo(
-    () => getLookbackStartDate(todayDateStr, maxConsecutiveDays),
-    [todayDateStr, maxConsecutiveDays]
+    () => getLookbackStartDate(todayDateStr, difficultyCooldownLimits),
+    [todayDateStr, difficultyCooldownLimits]
   );
 
   useEffect(() => {
@@ -85,6 +89,8 @@ export function TodayPage() {
     return m;
   }, [members]);
 
+  const tasksById = useMemo(() => new Map(tasks.map((tk) => [tk.id, tk])), [tasks]);
+
   const commentCountByTask = useMemo(() => {
     const counts = new Map<string, number>();
     for (const c of comments) {
@@ -107,9 +113,9 @@ export function TodayPage() {
       completions,
       workweekDays: household.workweekDays,
       timezone: household.timezone,
-      maxConsecutiveTaskDays: maxConsecutiveDays,
+      difficultyCooldownLimits,
     });
-  }, [household, profile, activeKidUid, todayDateStr, categories, tasks, completions, maxConsecutiveDays]);
+  }, [household, profile, activeKidUid, todayDateStr, categories, tasks, completions, difficultyCooldownLimits]);
 
   if (!household || !profile || !dayView) {
     return <p className="text-[#4E626E] py-8 text-center">{t('common.loading')}</p>;
@@ -131,6 +137,7 @@ export function TodayPage() {
         actor: { uid: profile.uid, displayName: profile.displayName },
         completedForUid,
         actorRole: profile.role ?? 'kid',
+        tasksById,
       });
       if (result === 'already_completed') {
         const currentComp = latestCompletionsRef.current.find(
@@ -162,11 +169,40 @@ export function TodayPage() {
     }
   };
 
+  const formatDaysInARow = (count: number) =>
+    count === 1 ? t('today.daysInARowSingle') : t('today.daysInARowPlural', { count });
+
+  const renderKidRestingNotice = (item: VisibleTaskItem) => {
+    const difficultyLabel = item.difficulty ? t(`difficulty.${item.difficulty}`) : '';
+    const days = formatDaysInARow(item.priorConsecutiveDays);
+    if (item.availableHigherDifficulties.length >= 2) {
+      return t('today.cooldownKidTryBoth', {
+        difficulty: difficultyLabel,
+        days,
+        first: t(`difficulty.${item.availableHigherDifficulties[0]}`),
+        second: t(`difficulty.${item.availableHigherDifficulties[1]}`),
+      });
+    }
+    if (item.availableHigherDifficulties.length === 1) {
+      return t('today.cooldownKidTryOne', {
+        difficulty: difficultyLabel,
+        days,
+        target: t(`difficulty.${item.availableHigherDifficulties[0]}`),
+      });
+    }
+    return t('today.cooldownKidResting', {
+      difficulty: difficultyLabel,
+      days,
+    });
+  };
+
   const renderTaskCard = (item: VisibleTaskItem) => {
     const color = CATEGORY_COLORS[item.category.color] ?? CATEGORY_COLORS.teal;
     const cCount = commentCountByTask.get(item.task.id) ?? 0;
     const isKidLocked = item.isCooldownLocked && !item.canComplete;
     const isManagerOverrideNotice = item.isCooldownLocked && item.canComplete;
+    const daysText = formatDaysInARow(item.priorConsecutiveDays);
+    const difficultyLabel = item.difficulty ? t(`difficulty.${item.difficulty}`) : '';
 
     return (
       <div
@@ -194,10 +230,15 @@ export function TodayPage() {
                 <span>{t('today.familyTasks')}</span>
               </span>
             )}
+            {item.isGeneral && item.difficulty && (
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-white/80 border border-[#DCE7E7]">
+                <DifficultyIndicator difficulty={item.difficulty} />
+              </span>
+            )}
             {isKidLocked && (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[12px] font-medium bg-[#FEF3C7] text-[#854D0E] border border-[#FDE68A]">
                 <Clock className="w-3 h-3" />
-                <span>{t('today.cooldownKidBadge', { count: item.priorConsecutiveDays })}</span>
+                <span>{t('today.cooldownKidBadge', { days: daysText })}</span>
               </span>
             )}
           </div>
@@ -210,7 +251,7 @@ export function TodayPage() {
           )}
           {isKidLocked && (
             <p className="text-[14px] text-[#854D0E] font-medium">
-              {t('today.cooldownKidNotice', { count: item.priorConsecutiveDays })}
+              {renderKidRestingNotice(item)}
             </p>
           )}
           {isManagerOverrideNotice && (
@@ -219,7 +260,8 @@ export function TodayPage() {
               <span>
                 {t('today.cooldownManagerNotice', {
                   name: targetUser.displayName,
-                  count: item.priorConsecutiveDays,
+                  difficulty: difficultyLabel,
+                  days: daysText,
                 })}
               </span>
             </p>
@@ -383,8 +425,14 @@ export function TodayPage() {
                         <div className="text-[16px] font-medium text-[#4E626E] line-through truncate">
                           {item.task.title}
                         </div>
-                        <div className="flex items-center gap-2 text-[13px] text-[#4E626E] mt-0.5">
+                        <div className="flex items-center flex-wrap gap-2 text-[13px] text-[#4E626E] mt-0.5">
                           <span>{item.category.name}</span>
+                          {item.isGeneral && item.difficulty && (
+                            <>
+                              <span>•</span>
+                              <DifficultyIndicator difficulty={item.difficulty} />
+                            </>
+                          )}
                           {completer && (
                             <>
                               <span>•</span>

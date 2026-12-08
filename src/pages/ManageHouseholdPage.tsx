@@ -10,15 +10,18 @@ import {
 } from 'lucide-react';
 import { AVATARS, AvatarIcon } from '../assets/avatars/avatars';
 import { CategoryIcon } from '../components/CategoryIcon';
+import { DifficultyIndicator } from '../components/DifficultyIndicator';
 import { Button } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
 import { useAuth } from '../contexts/AuthContext';
 import { useHousehold } from '../contexts/HouseholdContext';
 import {
-  DEFAULT_MAX_CONSECUTIVE_TASK_DAYS,
-  MAX_CONSECUTIVE_TASK_DAYS_UPPER_BOUND,
-  resolveMaxConsecutiveTaskDays,
-} from '../domain/consecutiveLimit';
+  DEFAULT_DIFFICULTY_COOLDOWN_LIMITS,
+  DIFFICULTY_COOLDOWN_UPPER_BOUND,
+  TASK_DIFFICULTIES,
+  resolveDifficultyCooldownLimits,
+  resolveTaskDifficulty,
+} from '../domain/difficultyCooldown';
 import { useI18n } from '../i18n/I18nContext';
 import {
   CATEGORY_COLORS,
@@ -56,7 +59,9 @@ import {
   AuditLog,
   Category,
   CategoryColor,
+  DifficultyCooldownLimits,
   Invite,
+  TaskDifficulty,
   TaskRecurrence,
   TaskTemplate,
   UserProfile,
@@ -79,6 +84,8 @@ export function ManageHouseholdPage() {
   const [taskTitle, setTaskTitle] = useState('');
   const [taskDesc, setTaskDesc] = useState('');
   const [taskCategoryId, setTaskCategoryId] = useState('');
+  const [taskDifficulty, setTaskDifficulty] = useState<TaskDifficulty | null>(null);
+  const [taskDifficultyError, setTaskDifficultyError] = useState(false);
   const [recType, setRecType] = useState<TaskRecurrence['type']>('daily');
   const [recDays, setRecDays] = useState<number[]>([0, 2, 4]);
   const [recOneTimeDate, setRecOneTimeDate] = useState(todayDateStr);
@@ -107,9 +114,11 @@ export function ManageHouseholdPage() {
   const [hLang, setHLang] = useState('en');
   const [hTimezone, setHTimezone] = useState('UTC');
   const [hWorkweek, setHWorkweek] = useState<number[]>([0, 1, 2, 3, 4]);
-  const [hMaxConsecutiveDays, setHMaxConsecutiveDays] = useState<string>(
-    String(DEFAULT_MAX_CONSECUTIVE_TASK_DAYS)
-  );
+  const [hCooldownInputs, setHCooldownInputs] = useState<Record<TaskDifficulty, string>>({
+    easy: String(DEFAULT_DIFFICULTY_COOLDOWN_LIMITS.easy),
+    medium: String(DEFAULT_DIFFICULTY_COOLDOWN_LIMITS.medium),
+    hard: String(DEFAULT_DIFFICULTY_COOLDOWN_LIMITS.hard),
+  });
   const [savingSettings, setSavingSettings] = useState(false);
 
   useEffect(() => {
@@ -118,7 +127,12 @@ export function ManageHouseholdPage() {
     setHLang(household.defaultLang);
     setHTimezone(household.timezone);
     setHWorkweek(household.workweekDays);
-    setHMaxConsecutiveDays(String(resolveMaxConsecutiveTaskDays(household.maxConsecutiveTaskDays)));
+    const resolved = resolveDifficultyCooldownLimits(household.difficultyCooldownLimits);
+    setHCooldownInputs({
+      easy: String(resolved.easy),
+      medium: String(resolved.medium),
+      hard: String(resolved.hard),
+    });
   }, [household]);
 
   useEffect(() => {
@@ -153,11 +167,16 @@ export function ManageHouseholdPage() {
 
   const actor = { uid: profile.uid, displayName: profile.displayName };
 
+  const selectedTaskCategory = activeCategories.find((c) => c.id === taskCategoryId) ?? null;
+  const isSelectedCategoryGeneral = selectedTaskCategory?.assignedKidId === null;
+
   const openNewTask = () => {
     setEditingTask(null);
     setTaskTitle('');
     setTaskDesc('');
     setTaskCategoryId(activeCategories[0]?.id ?? '');
+    setTaskDifficulty(null);
+    setTaskDifficultyError(false);
     setRecType('daily');
     setRecDays([0, 2, 4]);
     setRecOneTimeDate(todayDateStr);
@@ -166,10 +185,15 @@ export function ManageHouseholdPage() {
   };
 
   const openEditTask = (task: TaskTemplate) => {
+    const taskCat = catMap.get(task.categoryId);
     setEditingTask(task);
     setTaskTitle(task.title);
     setTaskDesc(task.description);
     setTaskCategoryId(task.categoryId);
+    setTaskDifficulty(
+      taskCat?.assignedKidId === null ? resolveTaskDifficulty(task.difficulty) : null
+    );
+    setTaskDifficultyError(false);
     setRecType(task.recurrence.type);
     setRecDays(task.recurrence.type === 'days_of_week' ? task.recurrence.days : [0, 2, 4]);
     setRecOneTimeDate(task.recurrence.type === 'one_time' ? task.recurrence.date : todayDateStr);
@@ -177,15 +201,36 @@ export function ManageHouseholdPage() {
     setTaskModalOpen(true);
   };
 
+  const handleTaskCategoryChange = (nextCategoryId: string) => {
+    const prevWasGeneral = isSelectedCategoryGeneral;
+    const nextCat = activeCategories.find((c) => c.id === nextCategoryId);
+    const nextIsGeneral = nextCat?.assignedKidId === null;
+    setTaskCategoryId(nextCategoryId);
+    setTaskDifficultyError(false);
+    if (!nextIsGeneral) {
+      setTaskDifficulty(null);
+    } else if (!prevWasGeneral) {
+      setTaskDifficulty(null);
+    }
+  };
+
   const handleSaveTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!taskTitle.trim() || !taskCategoryId) return;
+    if (isSelectedCategoryGeneral && !taskDifficulty) {
+      setTaskDifficultyError(true);
+      return;
+    }
     let recurrence: TaskRecurrence;
     if (recType === 'daily') recurrence = { type: 'daily' };
     else if (recType === 'weekdays') recurrence = { type: 'weekdays' };
     else if (recType === 'days_of_week')
       recurrence = { type: 'days_of_week', days: recDays.length ? recDays : [0] };
     else recurrence = { type: 'one_time', date: recOneTimeDate };
+
+    const difficultyToSave: TaskDifficulty | null = isSelectedCategoryGeneral
+      ? taskDifficulty
+      : null;
 
     if (editingTask) {
       await updateTask(
@@ -195,6 +240,7 @@ export function ManageHouseholdPage() {
           title: taskTitle.trim(),
           description: taskDesc.trim(),
           categoryId: taskCategoryId,
+          difficulty: difficultyToSave,
           recurrence,
           activeFrom: taskActiveFrom,
         },
@@ -207,6 +253,7 @@ export function ManageHouseholdPage() {
           title: taskTitle,
           description: taskDesc,
           categoryId: taskCategoryId,
+          difficulty: difficultyToSave,
           recurrence,
           activeFrom: taskActiveFrom,
         },
@@ -276,23 +323,34 @@ export function ManageHouseholdPage() {
     setTimeout(() => setCopiedToken(null), 2000);
   };
 
-  const resolveMaxConsecutiveDaysInput = (raw: string): number => {
+  const savedCooldownLimits = resolveDifficultyCooldownLimits(household.difficultyCooldownLimits);
+
+  const resolveTierInput = (tier: TaskDifficulty, raw: string): number => {
     const trimmed = raw.trim();
     if (trimmed === '') {
-      return resolveMaxConsecutiveTaskDays(household.maxConsecutiveTaskDays);
+      return savedCooldownLimits[tier];
     }
     const parsed = Number(trimmed);
-    return Number.isNaN(parsed)
-      ? resolveMaxConsecutiveTaskDays(household.maxConsecutiveTaskDays)
-      : resolveMaxConsecutiveTaskDays(parsed);
+    if (Number.isNaN(parsed)) {
+      return savedCooldownLimits[tier];
+    }
+    return resolveDifficultyCooldownLimits({ ...savedCooldownLimits, [tier]: parsed })[tier];
   };
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingSettings(true);
     try {
-      const normalizedMaxDays = resolveMaxConsecutiveDaysInput(hMaxConsecutiveDays);
-      setHMaxConsecutiveDays(String(normalizedMaxDays));
+      const normalizedLimits: DifficultyCooldownLimits = {
+        easy: resolveTierInput('easy', hCooldownInputs.easy),
+        medium: resolveTierInput('medium', hCooldownInputs.medium),
+        hard: resolveTierInput('hard', hCooldownInputs.hard),
+      };
+      setHCooldownInputs({
+        easy: String(normalizedLimits.easy),
+        medium: String(normalizedLimits.medium),
+        hard: String(normalizedLimits.hard),
+      });
       await updateHouseholdSettings(
         household.id,
         {
@@ -300,7 +358,7 @@ export function ManageHouseholdPage() {
           defaultLang: hLang,
           timezone: hTimezone.trim() || 'UTC',
           workweekDays: hWorkweek,
-          maxConsecutiveTaskDays: normalizedMaxDays,
+          difficultyCooldownLimits: normalizedLimits,
         },
         actor
       );
@@ -399,6 +457,15 @@ export function ManageHouseholdPage() {
                       <span className="text-xs text-[#4E626E]">
                         {ownerKid ? ownerKid.displayName : t('manage.scopeGeneral')}
                       </span>
+                      {cat?.assignedKidId === null && (
+                        <>
+                          <span className="text-xs text-[#4E626E]">•</span>
+                          <DifficultyIndicator
+                            difficulty={resolveTaskDifficulty(task.difficulty)}
+                            showLabel
+                          />
+                        </>
+                      )}
                       <span className="text-xs text-[#4E626E]">•</span>
                       <span className="text-xs text-[#4E626E]">
                         {t(`manage.recurrence.${task.recurrence.type}`)}
@@ -718,59 +785,86 @@ export function ManageHouseholdPage() {
                 </div>
               </div>
 
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label
-                    htmlFor="household-max-consecutive-days"
-                    className="text-sm font-medium text-[#0C3B56]"
-                  >
-                    {t('manage.maxConsecutiveDaysLabel')}
-                  </label>
-                  <div className="flex flex-wrap gap-2">
-                    {[
-                      { value: 0, label: t('manage.maxConsecutiveDaysUnlimited') },
-                      { value: 2, label: '2' },
-                      { value: 3, label: t('manage.maxConsecutiveDaysDefault') },
-                      { value: 5, label: '5' },
-                    ].map((preset) => {
-                      const isActive =
-                        hMaxConsecutiveDays.trim() !== '' &&
-                        Number(hMaxConsecutiveDays) === preset.value;
-                      return (
-                        <button
-                          key={preset.value}
-                          type="button"
-                          onClick={() => setHMaxConsecutiveDays(String(preset.value))}
-                          className={`text-xs px-2.5 py-1 rounded-full border transition-colors ${
-                            isActive
-                              ? 'bg-[#0C3B56] text-white border-[#0C3B56]'
-                              : 'border-[#DCE7E7] bg-[#F7FAFA] text-[#0C3B56] hover:bg-[#EEF5F5]'
-                          }`}
-                        >
-                          {preset.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-                <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-                  <input
-                    id="household-max-consecutive-days"
-                    type="number"
-                    min={0}
-                    max={MAX_CONSECUTIVE_TASK_DAYS_UPPER_BOUND}
-                    value={hMaxConsecutiveDays}
-                    onChange={(e) => setHMaxConsecutiveDays(e.target.value)}
-                    onBlur={() =>
-                      setHMaxConsecutiveDays(
-                        String(resolveMaxConsecutiveDaysInput(hMaxConsecutiveDays))
-                      )
-                    }
-                    className="w-28 min-h-[44px] px-3 rounded-[12px] border border-[#DCE7E7] bg-white text-[#0C3B56] font-medium"
-                  />
-                  <p className="text-xs text-[#4E626E] leading-relaxed">
-                    {t('manage.maxConsecutiveDaysHelp')}
+              <div className="space-y-3 rounded-[14px] bg-[#F7FAFA] border border-[#DCE7E7] p-4">
+                <div>
+                  <h3 className="text-sm font-semibold text-[#0C3B56]">
+                    {t('manage.difficultyCooldownTitle')}
+                  </h3>
+                  <p className="text-xs text-[#4E626E] leading-relaxed mt-0.5">
+                    {t('manage.difficultyCooldownHelp')}
                   </p>
+                </div>
+
+                <div className="space-y-3">
+                  {TASK_DIFFICULTIES.map((tier) => {
+                    const currentRaw = hCooldownInputs[tier];
+                    return (
+                      <div
+                        key={tier}
+                        data-difficulty-row={tier}
+                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-[12px] bg-white border border-[#DCE7E7]"
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <DifficultyIndicator difficulty={tier} />
+                          <label
+                            htmlFor={`household-cooldown-${tier}`}
+                            className="text-sm font-medium text-[#0C3B56]"
+                          >
+                            {t(`difficulty.${tier}`)}
+                          </label>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex flex-wrap gap-1.5">
+                            {[0, 1, 2, 3, 5].map((preset) => {
+                              const isActive =
+                                currentRaw.trim() !== '' && Number(currentRaw) === preset;
+                              return (
+                                <button
+                                  key={preset}
+                                  type="button"
+                                  onClick={() =>
+                                    setHCooldownInputs((prev) => ({
+                                      ...prev,
+                                      [tier]: String(preset),
+                                    }))
+                                  }
+                                  className={`text-xs px-2.5 py-1 rounded-full border transition-colors ${
+                                    isActive
+                                      ? 'bg-[#0C3B56] text-white border-[#0C3B56]'
+                                      : 'border-[#DCE7E7] bg-[#F7FAFA] text-[#0C3B56] hover:bg-[#EEF5F5]'
+                                  }`}
+                                >
+                                  {preset === 0 ? t('manage.cooldownUnlimitedChip') : String(preset)}
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          <input
+                            id={`household-cooldown-${tier}`}
+                            type="number"
+                            min={0}
+                            max={DIFFICULTY_COOLDOWN_UPPER_BOUND}
+                            value={currentRaw}
+                            onChange={(e) =>
+                              setHCooldownInputs((prev) => ({
+                                ...prev,
+                                [tier]: e.target.value,
+                              }))
+                            }
+                            onBlur={() =>
+                              setHCooldownInputs((prev) => ({
+                                ...prev,
+                                [tier]: String(resolveTierInput(tier, prev[tier])),
+                              }))
+                            }
+                            className="w-20 min-h-[40px] px-2.5 rounded-[10px] border border-[#DCE7E7] bg-white text-[#0C3B56] font-medium text-sm"
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -912,10 +1006,14 @@ export function ManageHouseholdPage() {
       >
         <form onSubmit={handleSaveTask} className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-[#0C3B56] mb-1">
+            <label
+              htmlFor="task-title-input"
+              className="block text-sm font-medium text-[#0C3B56] mb-1"
+            >
               {t('manage.taskTitle')}
             </label>
             <input
+              id="task-title-input"
               type="text"
               required
               value={taskTitle}
@@ -924,10 +1022,14 @@ export function ManageHouseholdPage() {
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-[#0C3B56] mb-1">
+            <label
+              htmlFor="task-desc-input"
+              className="block text-sm font-medium text-[#0C3B56] mb-1"
+            >
               {t('manage.taskDesc')}
             </label>
             <input
+              id="task-desc-input"
               type="text"
               value={taskDesc}
               onChange={(e) => setTaskDesc(e.target.value)}
@@ -935,12 +1037,16 @@ export function ManageHouseholdPage() {
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-[#0C3B56] mb-1">
+            <label
+              htmlFor="task-category-select"
+              className="block text-sm font-medium text-[#0C3B56] mb-1"
+            >
               {t('manage.taskCategory')}
             </label>
             <select
+              id="task-category-select"
               value={taskCategoryId}
-              onChange={(e) => setTaskCategoryId(e.target.value)}
+              onChange={(e) => handleTaskCategoryChange(e.target.value)}
               className="w-full min-h-[44px] px-3 rounded-[12px] border border-[#DCE7E7] bg-white"
             >
               {activeCategories.map((c) => (
@@ -950,6 +1056,50 @@ export function ManageHouseholdPage() {
               ))}
             </select>
           </div>
+
+          {isSelectedCategoryGeneral && (
+            <div>
+              <span
+                id="task-difficulty-label"
+                className="block text-sm font-medium text-[#0C3B56] mb-1.5"
+              >
+                {t('manage.taskDifficulty')}
+              </span>
+              <div
+                role="radiogroup"
+                aria-labelledby="task-difficulty-label"
+                className="grid grid-cols-3 gap-1.5 p-1 rounded-[12px] bg-[#EEF5F5] border border-[#DCE7E7]"
+              >
+                {TASK_DIFFICULTIES.map((tier) => {
+                  const selected = taskDifficulty === tier;
+                  return (
+                    <button
+                      key={tier}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => {
+                        setTaskDifficulty(tier);
+                        setTaskDifficultyError(false);
+                      }}
+                      className={`min-h-[40px] px-2.5 py-2 rounded-[10px] text-sm font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
+                        selected
+                          ? 'bg-white text-[#0C3B56] border border-[#0C3B56] shadow-xs'
+                          : 'text-[#4E626E] border border-transparent hover:bg-white/60'
+                      }`}
+                    >
+                      <DifficultyIndicator difficulty={tier} showLabel />
+                    </button>
+                  );
+                })}
+              </div>
+              {taskDifficultyError && (
+                <p className="text-xs text-[#B91C1C] font-medium mt-1.5">
+                  {t('manage.taskDifficultyRequired')}
+                </p>
+              )}
+            </div>
+          )}
 
           <div>
             <label className="block text-sm font-medium text-[#0C3B56] mb-1">

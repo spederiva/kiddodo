@@ -8,12 +8,14 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { AvatarIcon } from '../assets/avatars/avatars';
+import { DifficultyIndicator } from '../components/DifficultyIndicator';
 import { TaskCommentsSheet } from '../components/TaskCommentsSheet';
 import { Button } from '../components/ui/Button';
 import { useAuth } from '../contexts/AuthContext';
 import { useHousehold } from '../contexts/HouseholdContext';
 import { computeFamilyDaySnapshot, computeKidStats } from '../domain/analytics';
 import { formatDisplayDate, getDateRange, shiftDate } from '../domain/dateUtils';
+import { TASK_DIFFICULTIES } from '../domain/difficultyCooldown';
 import { useI18n } from '../i18n/I18nContext';
 import {
   completeTaskTransactional,
@@ -299,6 +301,7 @@ export function HistoryReportsPage() {
                           <Circle className="w-4 h-4 text-[#94A3B8] shrink-0" />
                         )}
                         <span className="text-[15px] text-[#0C3B56]">{entry.task.title}</span>
+                        {entry.difficulty && <DifficultyIndicator difficulty={entry.difficulty} />}
                         {completer && entry.isCompleted && (
                           <span className="text-xs text-[#4E626E]">
                             ({t('today.doneBy', { name: completer.displayName })})
@@ -387,6 +390,32 @@ export function HistoryReportsPage() {
                     <div className="text-xl font-semibold text-[#0C3B56] mt-1">
                       {stats.generalCompletedCount}
                     </div>
+                  </div>
+                </div>
+
+                {/* Objective Shared Tasks by Difficulty */}
+                <div
+                  data-testid="difficulty-breakdown"
+                  className="p-3 rounded-[12px] bg-[#F7FAFA] border border-[#DCE7E7] space-y-2"
+                >
+                  <div className="text-xs font-medium text-[#4E626E]">
+                    {t('history.sharedByDifficulty')}
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {TASK_DIFFICULTIES.map((tier) => (
+                      <div
+                        key={tier}
+                        className="px-2.5 py-2 rounded-[10px] bg-white border border-[#DCE7E7] flex flex-col gap-1"
+                      >
+                        <DifficultyIndicator difficulty={tier} showLabel />
+                        <span
+                          data-testid={`difficulty-count-${tier}`}
+                          className="text-base font-semibold text-[#0C3B56]"
+                        >
+                          {stats.generalCompletedByDifficulty[tier]}
+                        </span>
+                      </div>
+                    ))}
                   </div>
                 </div>
 

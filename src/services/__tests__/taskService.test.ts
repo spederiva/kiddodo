@@ -291,13 +291,18 @@ describe('completeTaskTransactional difficulty-level cooldown & snapshotting', (
     expect(medLocked).toBe('cooldown_locked');
   });
 
-  it('updates difficulty snapshot when re-completing an undone completion after template edit (Review Focus #4)', async () => {
+  it('updates difficulty, categoryId, and assignedKidId when re-completing an undone completion after template edit or category scope switch (Review Focus #4)', async () => {
     store.set('households/h1', { id: 'h1', name: 'Family' });
-    seedCompletion('2026-12-03', 't_med', 'k1', { status: 'undone', difficulty: 'easy' });
+    // Initially completed & undone as a personal task (assignedKidId: 'k1', categoryId: 'c_k1', difficulty: null)
+    seedCompletion('2026-12-03', 't_med', 'k1', {
+      status: 'undone',
+      assignedKidId: 'k1',
+      difficulty: null,
+    });
 
     const result = await completeTaskTransactional({
       householdId: 'h1',
-      task: mediumTask, // now medium
+      task: mediumTask, // now moved to General category c_gen with difficulty 'medium'
       category: generalCat,
       date: '2026-12-03',
       actor: { uid: 'k1', displayName: 'Daniel' },
@@ -307,7 +312,12 @@ describe('completeTaskTransactional difficulty-level cooldown & snapshotting', (
     expect(result).toBe('completed');
     expect(txUpdateSpy).toHaveBeenCalledWith(
       'households/h1/taskCompletions/2026-12-03_t_med',
-      expect.objectContaining({ status: 'completed', difficulty: 'medium' })
+      expect.objectContaining({
+        status: 'completed',
+        categoryId: 'c_gen',
+        assignedKidId: null,
+        difficulty: 'medium',
+      })
     );
   });
 

@@ -412,6 +412,8 @@ export async function completeTaskTransactional(input: {
     if (snap.exists()) {
       tx.update(ref, {
         status: 'completed',
+        categoryId: payload.categoryId,
+        assignedKidId: payload.assignedKidId,
         difficulty: snapshotDifficulty,
         completedByUid: payload.completedByUid,
         markedByUid: payload.markedByUid,

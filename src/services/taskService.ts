@@ -3,6 +3,8 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
+  getDocs,
   onSnapshot,
   orderBy,
   query,
@@ -12,13 +14,19 @@ import {
   where,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { resolveMaxConsecutiveTaskDays } from '../domain/consecutiveLimit';
+import {
+  isDifficultyOnCooldown,
+  resolveDifficultyCooldownLimits,
+  resolveTaskDifficulty,
+} from '../domain/difficultyCooldown';
 import { shiftDate } from '../domain/dateUtils';
 import {
   Category,
   CategoryColor,
+  DifficultyCooldownLimits,
   TaskComment,
   TaskCompletion,
+  TaskDifficulty,
   TaskRecurrence,
   TaskTemplate,
   UserRole,
@@ -161,6 +169,7 @@ export async function createTask(
     title: string;
     description: string;
     categoryId: string;
+    difficulty?: TaskDifficulty | null;
     recurrence: TaskRecurrence;
     activeFrom: string;
     sortOrder?: number;
@@ -174,6 +183,7 @@ export async function createTask(
     title: input.title.trim(),
     description: input.description.trim(),
     categoryId: input.categoryId,
+    difficulty: input.difficulty ?? null,
     recurrence: input.recurrence,
     activeFrom: input.activeFrom,
     sortOrder: input.sortOrder ?? now,
@@ -198,7 +208,10 @@ export async function updateTask(
   householdId: string,
   taskId: string,
   patch: Partial<
-    Pick<TaskTemplate, 'title' | 'description' | 'categoryId' | 'recurrence' | 'activeFrom' | 'sortOrder'>
+    Pick<
+      TaskTemplate,
+      'title' | 'description' | 'categoryId' | 'difficulty' | 'recurrence' | 'activeFrom' | 'sortOrder'
+    >
   >,
   actor: { uid: string; displayName: string }
 ): Promise<void> {
@@ -291,51 +304,93 @@ export async function completeTaskTransactional(input: {
   actor: { uid: string; displayName: string };
   completedForUid?: string;
   actorRole?: UserRole;
+  tasksById?: ReadonlyMap<string, Pick<TaskTemplate, 'difficulty'>>;
 }): Promise<'completed' | 'already_completed' | 'cooldown_locked'> {
-  const { householdId, task, category, date, actor, completedForUid, actorRole } = input;
+  const { householdId, task, category, date, actor, completedForUid, actorRole, tasksById } = input;
   const completionId = `${date}_${task.id}`;
   const ref = doc(db, 'households', householdId, 'taskCompletions', completionId);
+  const targetUid = completedForUid ?? actor.uid;
+  const isGeneral = category.assignedKidId === null;
+
+  if (actorRole === 'kid' && isGeneral) {
+    const hhSnap = await getDoc(doc(db, 'households', householdId));
+    const limits = resolveDifficultyCooldownLimits(
+      hhSnap.exists()
+        ? (hhSnap.data().difficultyCooldownLimits as Partial<DifficultyCooldownLimits> | undefined)
+        : undefined
+    );
+    const taskDifficulty = resolveTaskDifficulty(task.difficulty);
+    const limit = limits[taskDifficulty];
+
+    if (limit > 0) {
+      const lookbackStart = shiftDate(date, -limit);
+      const lookbackEnd = shiftDate(date, -1);
+      const priorSnap = await getDocs(
+        query(
+          collection(db, 'households', householdId, 'taskCompletions'),
+          where('date', '>=', lookbackStart),
+          where('date', '<=', lookbackEnd)
+        )
+      );
+      const priorCompletions: TaskCompletion[] = priorSnap.docs.map((d) => ({
+        ...(d.data() as Omit<TaskCompletion, 'id'>),
+        id: d.id,
+      }));
+
+      const resolvedTasksById = new Map<string, Pick<TaskTemplate, 'difficulty'>>(tasksById);
+      resolvedTasksById.set(task.id, task);
+
+      const missingTemplateIds = new Set<string>();
+      for (const c of priorCompletions) {
+        if (
+          c.status === 'completed' &&
+          c.completedByUid === targetUid &&
+          c.assignedKidId === null &&
+          !c.difficulty &&
+          !resolvedTasksById.has(c.taskId)
+        ) {
+          missingTemplateIds.add(c.taskId);
+        }
+      }
+
+      if (missingTemplateIds.size > 0) {
+        const templateSnaps = await Promise.all(
+          Array.from(missingTemplateIds, (tid) =>
+            getDoc(doc(db, 'households', householdId, 'taskTemplates', tid))
+          )
+        );
+        for (const tSnap of templateSnaps) {
+          if (tSnap.exists()) {
+            resolvedTasksById.set(tSnap.id, {
+              difficulty: tSnap.data().difficulty as TaskDifficulty | null | undefined,
+            });
+          }
+        }
+      }
+
+      const cooldown = isDifficultyOnCooldown({
+        difficulty: taskDifficulty,
+        isGeneral: true,
+        kidUid: targetUid,
+        dateStr: date,
+        completions: priorCompletions,
+        tasksById: resolvedTasksById,
+        difficultyCooldownLimits: limits,
+      });
+      if (cooldown.isLocked) {
+        return 'cooldown_locked';
+      }
+    }
+  }
+
+  const snapshotDifficulty: TaskDifficulty | null = isGeneral
+    ? resolveTaskDifficulty(task.difficulty)
+    : null;
 
   const result = await runTransaction(db, async (tx) => {
     const snap = await tx.get(ref);
     if (snap.exists() && snap.data().status === 'completed') {
       return 'already_completed' as const;
-    }
-
-    const targetUid = completedForUid ?? actor.uid;
-
-    if (actorRole === 'kid' && category.assignedKidId === null) {
-      const hhRef = doc(db, 'households', householdId);
-      const hhSnap = await tx.get(hhRef);
-      const limit = resolveMaxConsecutiveTaskDays(
-        hhSnap.exists() ? (hhSnap.data().maxConsecutiveTaskDays as number | undefined) : undefined
-      );
-
-      if (limit > 0) {
-        const priorSnaps = await Promise.all(
-          Array.from({ length: limit }, (_, idx) => {
-            const priorDate = shiftDate(date, -(idx + 1));
-            const priorRef = doc(
-              db,
-              'households',
-              householdId,
-              'taskCompletions',
-              `${priorDate}_${task.id}`
-            );
-            return tx.get(priorRef);
-          })
-        );
-
-        const allPriorDoneByKid = priorSnaps.every(
-          (pSnap) =>
-            pSnap.exists() &&
-            pSnap.data().status === 'completed' &&
-            pSnap.data().completedByUid === targetUid
-        );
-        if (allPriorDoneByKid) {
-          return 'cooldown_locked' as const;
-        }
-      }
     }
 
     const now = Date.now();
@@ -344,6 +399,7 @@ export async function completeTaskTransactional(input: {
       taskId: task.id,
       categoryId: category.id,
       assignedKidId: category.assignedKidId,
+      difficulty: snapshotDifficulty,
       date,
       status: 'completed',
       completedByUid: targetUid,
@@ -356,6 +412,7 @@ export async function completeTaskTransactional(input: {
     if (snap.exists()) {
       tx.update(ref, {
         status: 'completed',
+        difficulty: snapshotDifficulty,
         completedByUid: payload.completedByUid,
         markedByUid: payload.markedByUid,
         completedAt: now,

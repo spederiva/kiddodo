@@ -12,7 +12,14 @@ import {
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { resolveMaxConsecutiveTaskDays } from '../domain/consecutiveLimit';
-import { AuditLog, Household, UserProfile, UserRole } from '../types/models';
+import { resolveDifficultyCooldownLimits } from '../domain/difficultyCooldown';
+import {
+  AuditLog,
+  DifficultyCooldownLimits,
+  Household,
+  UserProfile,
+  UserRole,
+} from '../types/models';
 import { logAuditEvent } from './auditService';
 
 export async function createHousehold(input: {
@@ -20,7 +27,7 @@ export async function createHousehold(input: {
   defaultLang: string;
   workweekDays: number[];
   timezone: string;
-  maxConsecutiveTaskDays?: number;
+  difficultyCooldownLimits?: Partial<DifficultyCooldownLimits>;
   createdByUid: string;
   actorName: string;
 }): Promise<Household> {
@@ -32,7 +39,7 @@ export async function createHousehold(input: {
     defaultLang: input.defaultLang,
     workweekDays: input.workweekDays,
     timezone: input.timezone,
-    maxConsecutiveTaskDays: resolveMaxConsecutiveTaskDays(input.maxConsecutiveTaskDays),
+    difficultyCooldownLimits: resolveDifficultyCooldownLimits(input.difficultyCooldownLimits),
     createdByUid: input.createdByUid,
     createdAt: now,
     updatedAt: now,
@@ -70,17 +77,29 @@ export function subscribeHousehold(
 export async function updateHouseholdSettings(
   householdId: string,
   patch: Partial<
-    Pick<Household, 'name' | 'defaultLang' | 'workweekDays' | 'timezone' | 'maxConsecutiveTaskDays'>
+    Pick<
+      Household,
+      | 'name'
+      | 'defaultLang'
+      | 'workweekDays'
+      | 'timezone'
+      | 'difficultyCooldownLimits'
+      | 'maxConsecutiveTaskDays'
+    >
   >,
   actor: { uid: string; displayName: string }
 ): Promise<void> {
-  const normalizedPatch =
-    'maxConsecutiveTaskDays' in patch
-      ? {
-          ...patch,
-          maxConsecutiveTaskDays: resolveMaxConsecutiveTaskDays(patch.maxConsecutiveTaskDays),
-        }
-      : patch;
+  const normalizedPatch = { ...patch };
+  if ('difficultyCooldownLimits' in patch) {
+    normalizedPatch.difficultyCooldownLimits = resolveDifficultyCooldownLimits(
+      patch.difficultyCooldownLimits
+    );
+  }
+  if ('maxConsecutiveTaskDays' in patch) {
+    normalizedPatch.maxConsecutiveTaskDays = resolveMaxConsecutiveTaskDays(
+      patch.maxConsecutiveTaskDays
+    );
+  }
   await updateDoc(doc(db, 'households', householdId), {
     ...normalizedPatch,
     updatedAt: Date.now(),

@@ -1,10 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { Category, TaskTemplate } from '../../types/models';
+import { Category, TaskDifficulty, TaskTemplate } from '../../types/models';
 
 const store = new Map<string, Record<string, unknown>>();
 const txSetSpy = vi.fn();
 const txUpdateSpy = vi.fn();
 const logAuditSpy = vi.fn();
+
+interface MockWhereFilter {
+  field: string;
+  op: '>=' | '<=' | '==';
+  value: unknown;
+}
 
 vi.mock('../../lib/firebase', () => ({
   db: {},
@@ -12,15 +18,49 @@ vi.mock('../../lib/firebase', () => ({
 
 vi.mock('firebase/firestore', () => ({
   addDoc: vi.fn(),
-  collection: vi.fn(),
+  collection: (_db: unknown, ...segments: string[]) => ({ path: segments.join('/') }),
   deleteDoc: vi.fn(),
   doc: (_db: unknown, ...segments: string[]) => ({ path: segments.join('/') }),
+  getDoc: async (ref: { path: string }) => {
+    const data = store.get(ref.path);
+    return {
+      id: ref.path.split('/').pop() ?? '',
+      exists: () => data !== undefined,
+      data: () => data,
+    };
+  },
+  getDocs: async (q: { path: string; filters: MockWhereFilter[] }) => {
+    const prefix = `${q.path}/`;
+    const docs: Array<{ id: string; data: () => Record<string, unknown> }> = [];
+    for (const [key, val] of store.entries()) {
+      if (!key.startsWith(prefix)) continue;
+      const rest = key.slice(prefix.length);
+      if (rest.includes('/')) continue;
+      const matches = q.filters.every((f) => {
+        const fieldVal = val[f.field];
+        if (f.op === '>=') return String(fieldVal) >= String(f.value);
+        if (f.op === '<=') return String(fieldVal) <= String(f.value);
+        return fieldVal === f.value;
+      });
+      if (matches) {
+        docs.push({ id: rest, data: () => val });
+      }
+    }
+    return { docs };
+  },
   onSnapshot: vi.fn(),
   orderBy: vi.fn(),
-  query: vi.fn(),
+  query: (colRef: { path: string }, ...filters: MockWhereFilter[]) => ({
+    path: colRef.path,
+    filters,
+  }),
   setDoc: vi.fn(),
   updateDoc: vi.fn(),
-  where: vi.fn(),
+  where: (field: string, op: '>=' | '<=' | '==', value: unknown): MockWhereFilter => ({
+    field,
+    op,
+    value,
+  }),
   runTransaction: async (_db: unknown, fn: (tx: unknown) => Promise<unknown>) => {
     const tx = {
       get: async (ref: { path: string }) => {
@@ -73,11 +113,17 @@ const personalCat: Category = {
   deletedAt: null,
 };
 
-const generalTask: TaskTemplate = {
-  id: 't1',
-  title: 'Feed dog',
+const makeTask = (
+  id: string,
+  title: string,
+  categoryId: string,
+  difficulty?: TaskDifficulty | null
+): TaskTemplate => ({
+  id,
+  title,
   description: '',
-  categoryId: 'c_gen',
+  categoryId,
+  difficulty,
   recurrence: { type: 'daily' },
   activeFrom: '2026-12-01',
   sortOrder: 0,
@@ -85,26 +131,32 @@ const generalTask: TaskTemplate = {
   createdAt: 1,
   updatedAt: 1,
   deletedAt: null,
-};
+});
 
-const personalTask: TaskTemplate = {
-  ...generalTask,
-  id: 't_p1',
-  title: 'Make bed',
-  categoryId: 'c_k1',
-};
+const easyTask1 = makeTask('t_easy1', 'Feed dog', 'c_gen', 'easy');
+const easyTask3 = makeTask('t_easy3', 'Wipe table', 'c_gen', 'easy');
+const mediumTask = makeTask('t_med', 'Vacuum hall', 'c_gen', 'medium');
+const hardTask = makeTask('t_hard', 'Empty dishwasher', 'c_gen', 'hard');
+const legacyGeneralTask = makeTask('t_legacy', 'Take out trash', 'c_gen');
+const personalTask = makeTask('t_p1', 'Make bed', 'c_k1', null);
 
 function seedCompletion(
   date: string,
   taskId: string,
   completedByUid: string,
-  status: 'completed' | 'undone' = 'completed'
+  options: {
+    status?: 'completed' | 'undone';
+    difficulty?: TaskDifficulty | null;
+    assignedKidId?: string | null;
+  } = {}
 ) {
+  const status = options.status ?? 'completed';
   store.set(`households/h1/taskCompletions/${date}_${taskId}`, {
     id: `${date}_${taskId}`,
     taskId,
-    categoryId: 'c_gen',
-    assignedKidId: null,
+    categoryId: options.assignedKidId ? 'c_k1' : 'c_gen',
+    assignedKidId: options.assignedKidId ?? null,
+    ...(options.difficulty !== undefined ? { difficulty: options.difficulty } : {}),
     date,
     status,
     completedByUid,
@@ -115,7 +167,7 @@ function seedCompletion(
   });
 }
 
-describe('completeTaskTransactional cooldown enforcement', () => {
+describe('completeTaskTransactional difficulty-level cooldown & snapshotting', () => {
   beforeEach(() => {
     store.clear();
     txSetSpy.mockClear();
@@ -123,120 +175,180 @@ describe('completeTaskTransactional cooldown enforcement', () => {
     logAuditSpy.mockClear();
   });
 
-  it('blocks kid on Day 4 when household doc omits maxConsecutiveTaskDays (defaults to 3)', async () => {
+  it('blocks kid rotating across Easy tasks on Day 3 with default Easy=2, while allowing Medium and snapshotting difficulty', async () => {
     store.set('households/h1', { id: 'h1', name: 'Family' });
-    seedCompletion('2026-12-01', 't1', 'k1');
-    seedCompletion('2026-12-02', 't1', 'k1');
-    seedCompletion('2026-12-03', 't1', 'k1');
+    seedCompletion('2026-12-01', 't_easy1', 'k1', { difficulty: 'easy' });
+    seedCompletion('2026-12-02', 't_easy2', 'k1', { difficulty: 'easy' });
 
-    const result = await completeTaskTransactional({
+    const easyResult = await completeTaskTransactional({
       householdId: 'h1',
-      task: generalTask,
+      task: easyTask3,
       category: generalCat,
-      date: '2026-12-04',
+      date: '2026-12-03',
       actor: { uid: 'k1', displayName: 'Daniel' },
       actorRole: 'kid',
     });
 
-    expect(result).toBe('cooldown_locked');
+    expect(easyResult).toBe('cooldown_locked');
     expect(txSetSpy).not.toHaveBeenCalled();
     expect(txUpdateSpy).not.toHaveBeenCalled();
     expect(logAuditSpy).not.toHaveBeenCalled();
+
+    const medResult = await completeTaskTransactional({
+      householdId: 'h1',
+      task: mediumTask,
+      category: generalCat,
+      date: '2026-12-03',
+      actor: { uid: 'k1', displayName: 'Daniel' },
+      actorRole: 'kid',
+    });
+
+    expect(medResult).toBe('completed');
+    expect(txSetSpy).toHaveBeenCalledWith(
+      'households/h1/taskCompletions/2026-12-03_t_med',
+      expect.objectContaining({ difficulty: 'medium' })
+    );
   });
 
-  it('blocks kid on Day 7 when household maxConsecutiveTaskDays is 6 (above rules cap)', async () => {
-    store.set('households/h1', { id: 'h1', name: 'Family', maxConsecutiveTaskDays: 6 });
-    for (const d of ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06']) {
-      seedCompletion(d, 't1', 'k1');
+  it('allows Hard tasks unlimited when Hard=0 even after 5 consecutive days and snapshots hard', async () => {
+    store.set('households/h1', {
+      id: 'h1',
+      name: 'Family',
+      difficultyCooldownLimits: { easy: 2, medium: 3, hard: 0 },
+    });
+    for (const d of ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05']) {
+      seedCompletion(d, 't_hard', 'k1', { difficulty: 'hard' });
     }
 
     const result = await completeTaskTransactional({
       householdId: 'h1',
-      task: generalTask,
+      task: hardTask,
       category: generalCat,
-      date: '2026-12-07',
+      date: '2026-12-06',
       actor: { uid: 'k1', displayName: 'Daniel' },
       actorRole: 'kid',
     });
 
-    expect(result).toBe('cooldown_locked');
-    expect(txSetSpy).not.toHaveBeenCalled();
+    expect(result).toBe('completed');
+    expect(txSetSpy).toHaveBeenCalledWith(
+      'households/h1/taskCompletions/2026-12-06_t_hard',
+      expect.objectContaining({ difficulty: 'hard' })
+    );
   });
 
-  it('allows kid when prior day was undone, limit is 0, or task is personal', async () => {
-    // Undone on Day 2
-    store.set('households/h1', { id: 'h1', name: 'Family', maxConsecutiveTaskDays: 3 });
-    seedCompletion('2026-12-01', 't1', 'k1');
-    seedCompletion('2026-12-02', 't1', 'k1', 'undone');
-    seedCompletion('2026-12-03', 't1', 'k1');
-
-    const r1 = await completeTaskTransactional({
-      householdId: 'h1',
-      task: generalTask,
-      category: generalCat,
-      date: '2026-12-04',
-      actor: { uid: 'k1', displayName: 'Daniel' },
-      actorRole: 'kid',
-    });
-    expect(r1).toBe('completed');
-    expect(txSetSpy).toHaveBeenCalledTimes(1);
-
-    // Limit 0 (disabled)
-    store.clear();
-    txSetSpy.mockClear();
-    store.set('households/h1', { id: 'h1', name: 'Family', maxConsecutiveTaskDays: 0 });
-    seedCompletion('2026-12-01', 't1', 'k1');
-    seedCompletion('2026-12-02', 't1', 'k1');
-    seedCompletion('2026-12-03', 't1', 'k1');
-
-    const r2 = await completeTaskTransactional({
-      householdId: 'h1',
-      task: generalTask,
-      category: generalCat,
-      date: '2026-12-04',
-      actor: { uid: 'k1', displayName: 'Daniel' },
-      actorRole: 'kid',
-    });
-    expect(r2).toBe('completed');
-    expect(txSetSpy).toHaveBeenCalledTimes(1);
-
-    // Personal task never blocked
-    store.clear();
-    txSetSpy.mockClear();
-    store.set('households/h1', { id: 'h1', name: 'Family', maxConsecutiveTaskDays: 3 });
-    seedCompletion('2026-12-01', 't_p1', 'k1');
-    seedCompletion('2026-12-02', 't_p1', 'k1');
-    seedCompletion('2026-12-03', 't_p1', 'k1');
-
-    const r3 = await completeTaskTransactional({
-      householdId: 'h1',
-      task: personalTask,
-      category: personalCat,
-      date: '2026-12-04',
-      actor: { uid: 'k1', displayName: 'Daniel' },
-      actorRole: 'kid',
-    });
-    expect(r3).toBe('completed');
-    expect(txSetSpy).toHaveBeenCalledTimes(1);
-  });
-
-  it('allows Home Manager override on Day 4 even with 3 consecutive prior days', async () => {
-    store.set('households/h1', { id: 'h1', name: 'Family', maxConsecutiveTaskDays: 3 });
-    seedCompletion('2026-12-01', 't1', 'k1');
-    seedCompletion('2026-12-02', 't1', 'k1');
-    seedCompletion('2026-12-03', 't1', 'k1');
+  it('honors snapshotted completion.difficulty even after template difficulty was edited (Review Focus #1)', async () => {
+    store.set('households/h1', { id: 'h1', name: 'Family' });
+    // Prior completions were snapshotted as easy, even though template is now hard
+    store.set('households/h1/taskTemplates/t_changed', { id: 't_changed', difficulty: 'hard' });
+    seedCompletion('2026-12-01', 't_changed', 'k1', { difficulty: 'easy' });
+    seedCompletion('2026-12-02', 't_changed', 'k1', { difficulty: 'easy' });
 
     const result = await completeTaskTransactional({
       householdId: 'h1',
-      task: generalTask,
+      task: easyTask1,
+      category: generalCat,
+      date: '2026-12-03',
+      actor: { uid: 'k1', displayName: 'Daniel' },
+      actorRole: 'kid',
+      tasksById: new Map([['t_changed', { difficulty: 'hard' }]]),
+    });
+
+    expect(result).toBe('cooldown_locked');
+  });
+
+  it('resolves legacy completions missing difficulty via taskTemplates or medium fallback (Review Focus #2)', async () => {
+    store.set('households/h1', { id: 'h1', name: 'Family' });
+    // Template doc for t_old_easy says easy, while t_purged has no template doc (defaults to medium)
+    store.set('households/h1/taskTemplates/t_old_easy', { id: 't_old_easy', difficulty: 'easy' });
+    seedCompletion('2026-12-01', 't_old_easy', 'k1');
+    seedCompletion('2026-12-02', 't_old_easy', 'k1');
+
+    const easyLocked = await completeTaskTransactional({
+      householdId: 'h1',
+      task: easyTask1,
+      category: generalCat,
+      date: '2026-12-03',
+      actor: { uid: 'k1', displayName: 'Daniel' },
+      actorRole: 'kid',
+    });
+    expect(easyLocked).toBe('cooldown_locked');
+
+    // Legacy untagged completions for purged/untagged tasks default to medium -> locks on Day 4 (Medium=3)
+    store.clear();
+    store.set('households/h1', { id: 'h1', name: 'Family' });
+    seedCompletion('2026-12-01', 't_purged_a', 'k1');
+    seedCompletion('2026-12-02', 't_legacy', 'k1');
+    seedCompletion('2026-12-03', 't_purged_b', 'k1');
+
+    const medLocked = await completeTaskTransactional({
+      householdId: 'h1',
+      task: legacyGeneralTask,
       category: generalCat,
       date: '2026-12-04',
+      actor: { uid: 'k1', displayName: 'Daniel' },
+      actorRole: 'kid',
+    });
+    expect(medLocked).toBe('cooldown_locked');
+  });
+
+  it('updates difficulty snapshot when re-completing an undone completion after template edit (Review Focus #4)', async () => {
+    store.set('households/h1', { id: 'h1', name: 'Family' });
+    seedCompletion('2026-12-03', 't_med', 'k1', { status: 'undone', difficulty: 'easy' });
+
+    const result = await completeTaskTransactional({
+      householdId: 'h1',
+      task: mediumTask, // now medium
+      category: generalCat,
+      date: '2026-12-03',
+      actor: { uid: 'k1', displayName: 'Daniel' },
+      actorRole: 'kid',
+    });
+
+    expect(result).toBe('completed');
+    expect(txUpdateSpy).toHaveBeenCalledWith(
+      'households/h1/taskCompletions/2026-12-03_t_med',
+      expect.objectContaining({ status: 'completed', difficulty: 'medium' })
+    );
+  });
+
+  it('writes difficulty: null on personal tasks and never locks them; allows Home Manager override on locked General tasks', async () => {
+    store.set('households/h1', {
+      id: 'h1',
+      name: 'Family',
+      difficultyCooldownLimits: { easy: 1, medium: 1, hard: 1 },
+    });
+    seedCompletion('2026-12-02', 't_p1', 'k1', { assignedKidId: 'k1' });
+
+    const personalResult = await completeTaskTransactional({
+      householdId: 'h1',
+      task: personalTask,
+      category: personalCat,
+      date: '2026-12-03',
+      actor: { uid: 'k1', displayName: 'Daniel' },
+      actorRole: 'kid',
+    });
+    expect(personalResult).toBe('completed');
+    expect(txSetSpy).toHaveBeenCalledWith(
+      'households/h1/taskCompletions/2026-12-03_t_p1',
+      expect.objectContaining({ difficulty: null })
+    );
+
+    txSetSpy.mockClear();
+    seedCompletion('2026-12-02', 't_easy1', 'k1', { difficulty: 'easy' });
+
+    const managerResult = await completeTaskTransactional({
+      householdId: 'h1',
+      task: easyTask3,
+      category: generalCat,
+      date: '2026-12-03',
       actor: { uid: 'p1', displayName: 'Alex' },
       completedForUid: 'p1',
       actorRole: 'home_manager',
     });
-
-    expect(result).toBe('completed');
-    expect(txSetSpy).toHaveBeenCalledTimes(1);
+    expect(managerResult).toBe('completed');
+    expect(txSetSpy).toHaveBeenCalledWith(
+      'households/h1/taskCompletions/2026-12-03_t_easy3',
+      expect.objectContaining({ completedByUid: 'p1', difficulty: 'easy' })
+    );
   });
 });

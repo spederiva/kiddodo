@@ -31,13 +31,23 @@ export interface UserProfile {
   deletedAt: number | null;
 }
 
+export type TaskDifficulty = 'easy' | 'medium' | 'hard';
+
+export interface DifficultyCooldownLimits {
+  easy: number;
+  medium: number;
+  hard: number;
+}
+
 export interface Household {
   id: string;
   name: string;
   defaultLang: string;
   workweekDays: number[]; // e.g. [0,1,2,3,4] or [1,2,3,4,5]
   timezone: string;
-  maxConsecutiveTaskDays?: number; // Default: 3; 0 = no limit (General tasks only)
+  difficultyCooldownLimits?: DifficultyCooldownLimits; // Default: { easy: 2, medium: 3, hard: 0 }
+  /** @deprecated Superseded by difficultyCooldownLimits */
+  maxConsecutiveTaskDays?: number;
   createdByUid: string;
   createdAt: number;
   updatedAt: number;
@@ -61,6 +71,7 @@ export interface TaskTemplate {
   title: string;
   description: string;
   categoryId: string;
+  difficulty?: TaskDifficulty | null; // General tasks only; null/omitted for personal tasks
   recurrence: TaskRecurrence;
   activeFrom: string; // YYYY-MM-DD
   sortOrder: number;
@@ -75,6 +86,7 @@ export interface TaskCompletion {
   taskId: string;
   categoryId: string;
   assignedKidId: string | null;
+  difficulty?: TaskDifficulty | null; // Snapshotted on General task completion
   date: string; // YYYY-MM-DD
   status: 'completed' | 'undone';
   completedByUid: string;

@@ -1,17 +1,31 @@
-import { Category, TaskCompletion, TaskTemplate, UserRole } from '../types/models';
+import {
+  Category,
+  DifficultyCooldownLimits,
+  TaskCompletion,
+  TaskDifficulty,
+  TaskTemplate,
+  UserRole,
+} from '../types/models';
 import { isCelebrationUnlocked } from './celebration';
-import { isTaskOnConsecutiveCooldown } from './consecutiveLimit';
+import {
+  getHigherDifficulties,
+  isDifficultyOnCooldown,
+  resolveCompletionDifficulty,
+  resolveTaskDifficulty,
+} from './difficultyCooldown';
 import { isTaskScheduledForDate } from './recurrence';
 
 export interface VisibleTaskItem {
   task: TaskTemplate;
   category: Category;
   isGeneral: boolean;
+  difficulty: TaskDifficulty | null;
   completion: TaskCompletion | null;
   isCompleted: boolean;
   canUndo: boolean;
   isCooldownLocked: boolean;
   priorConsecutiveDays: number;
+  availableHigherDifficulties: TaskDifficulty[];
   canComplete: boolean;
 }
 
@@ -36,6 +50,8 @@ export interface BuildKidDayViewInput {
   completions: TaskCompletion[];
   workweekDays: number[];
   timezone?: string;
+  difficultyCooldownLimits?: Partial<DifficultyCooldownLimits>;
+  /** @deprecated Transitional prop removed after page migration */
   maxConsecutiveTaskDays?: number;
 }
 
@@ -49,11 +65,16 @@ export function buildKidDayView({
   completions,
   workweekDays,
   timezone,
-  maxConsecutiveTaskDays,
+  difficultyCooldownLimits,
 }: BuildKidDayViewInput): KidDayView {
   const categoryById = new Map<string, Category>();
   for (const cat of categories) {
     categoryById.set(cat.id, cat);
+  }
+
+  const tasksById = new Map<string, TaskTemplate>();
+  for (const tk of tasks) {
+    tasksById.set(tk.id, tk);
   }
 
   const completionByTaskId = new Map<string, TaskCompletion>();
@@ -69,6 +90,11 @@ export function buildKidDayView({
   const scheduledPersonalTasks: TaskTemplate[] = [];
   const scheduledGeneralTasks: TaskTemplate[] = [];
   const lockedGeneralTaskIds = new Set<string>();
+
+  const cooldownCache = new Map<
+    TaskDifficulty,
+    { isLocked: boolean; priorConsecutiveDays: number; limit: number }
+  >();
 
   const sortedTasks = [...tasks].sort((a, b) => a.sortOrder - b.sortOrder);
 
@@ -93,16 +119,29 @@ export function buildKidDayView({
       completion !== null &&
       (viewerRole === 'home_manager' || completion.completedByUid === viewerUid);
 
-    const cooldown = !isCompleted
-      ? isTaskOnConsecutiveCooldown({
-          taskId: task.id,
-          isGeneral,
+    const difficulty: TaskDifficulty | null = isGeneral
+      ? isCompleted && completion
+        ? resolveCompletionDifficulty(completion, tasksById)
+        : resolveTaskDifficulty(task.difficulty)
+      : null;
+
+    let cooldown = { isLocked: false, priorConsecutiveDays: 0 };
+    if (!isCompleted && isGeneral && difficulty) {
+      let cached = cooldownCache.get(difficulty);
+      if (!cached) {
+        cached = isDifficultyOnCooldown({
+          difficulty,
+          isGeneral: true,
           kidUid,
           dateStr,
           completions,
-          maxConsecutiveTaskDays,
-        })
-      : { isLocked: false, priorConsecutiveDays: 0 };
+          tasksById,
+          difficultyCooldownLimits,
+        });
+        cooldownCache.set(difficulty, cached);
+      }
+      cooldown = cached;
+    }
 
     const isCooldownLocked = cooldown.isLocked;
     const canComplete = !isCompleted && (!isCooldownLocked || viewerRole === 'home_manager');
@@ -115,11 +154,13 @@ export function buildKidDayView({
       task,
       category,
       isGeneral,
+      difficulty,
       completion,
       isCompleted,
       canUndo,
       isCooldownLocked,
       priorConsecutiveDays: cooldown.priorConsecutiveDays,
+      availableHigherDifficulties: [],
       canComplete,
     };
 
@@ -137,6 +178,20 @@ export function buildKidDayView({
       } else {
         activePersonal.push(item);
       }
+    }
+  }
+
+  const unlockedGeneralDifficulties = new Set<TaskDifficulty>();
+  for (const item of activeGeneral) {
+    if (!item.isCooldownLocked && item.difficulty) {
+      unlockedGeneralDifficulties.add(item.difficulty);
+    }
+  }
+  for (const item of activeGeneral) {
+    if (item.isCooldownLocked && item.difficulty) {
+      item.availableHigherDifficulties = getHigherDifficulties(item.difficulty).filter((d) =>
+        unlockedGeneralDifficulties.has(d)
+      );
     }
   }
 

@@ -1,6 +1,17 @@
-import { Category, TaskCompletion, TaskTemplate, UserProfile } from '../types/models';
+import {
+  Category,
+  DifficultyCooldownLimits,
+  TaskCompletion,
+  TaskDifficulty,
+  TaskTemplate,
+  UserProfile,
+} from '../types/models';
 import { isCelebrationUnlocked } from './celebration';
-import { isTaskOnConsecutiveCooldown } from './consecutiveLimit';
+import {
+  isDifficultyOnCooldown,
+  resolveCompletionDifficulty,
+  resolveTaskDifficulty,
+} from './difficultyCooldown';
 import { isTaskScheduledForDate } from './recurrence';
 
 export interface DailyKidBreakdown {
@@ -16,12 +27,18 @@ export interface KidStatsResult {
   personalCompleted: number;
   personalRatePct: number;
   generalCompletedCount: number;
+  generalCompletedByDifficulty: {
+    easy: number;
+    medium: number;
+    hard: number;
+  };
   dailyBreakdown: DailyKidBreakdown[];
 }
 
 export interface SnapshotTaskEntry {
   task: TaskTemplate;
   category: Category;
+  difficulty: TaskDifficulty | null;
   completion: TaskCompletion | null;
   isCompleted: boolean;
 }
@@ -63,6 +80,9 @@ export function computeKidStats({
   const categoryById = new Map<string, Category>();
   for (const c of categories) categoryById.set(c.id, c);
 
+  const tasksById = new Map<string, TaskTemplate>();
+  for (const t of tasks) tasksById.set(t.id, t);
+
   const completionByKey = new Map<string, TaskCompletion>();
   for (const comp of completions) {
     if (comp.status === 'completed') {
@@ -73,6 +93,7 @@ export function computeKidStats({
   let personalScheduled = 0;
   let personalCompleted = 0;
   let generalCompletedCount = 0;
+  const generalCompletedByDifficulty = { easy: 0, medium: 0, hard: 0 };
   const dailyBreakdown: DailyKidBreakdown[] = [];
 
   for (const dateStr of dateRange) {
@@ -94,6 +115,8 @@ export function computeKidStats({
       } else if (cat.assignedKidId === null) {
         if (comp && comp.completedByUid === kidUid) {
           dayGeneralCompleted++;
+          const diff = resolveCompletionDifficulty(comp, tasksById);
+          generalCompletedByDifficulty[diff]++;
         }
       }
     }
@@ -118,6 +141,7 @@ export function computeKidStats({
     personalCompleted,
     personalRatePct,
     generalCompletedCount,
+    generalCompletedByDifficulty,
     dailyBreakdown,
   };
 }
@@ -130,7 +154,7 @@ export function computeFamilyDaySnapshot({
   completions,
   workweekDays,
   timezone,
-  maxConsecutiveTaskDays,
+  difficultyCooldownLimits,
 }: {
   dateStr: string;
   kids: UserProfile[];
@@ -139,10 +163,15 @@ export function computeFamilyDaySnapshot({
   completions: TaskCompletion[];
   workweekDays: number[];
   timezone?: string;
+  difficultyCooldownLimits?: Partial<DifficultyCooldownLimits>;
+  /** @deprecated Transitional prop removed after page migration */
   maxConsecutiveTaskDays?: number;
 }): FamilyDaySnapshot {
   const categoryById = new Map<string, Category>();
   for (const c of categories) categoryById.set(c.id, c);
+
+  const tasksById = new Map<string, TaskTemplate>();
+  for (const t of tasks) tasksById.set(t.id, t);
 
   const dayCompletions = completions.filter((c) => c.date === dateStr);
   const completionByTaskId = new Map<string, TaskCompletion>();
@@ -159,11 +188,18 @@ export function computeFamilyDaySnapshot({
     if (!isTaskScheduledForDate(task, dateStr, workweekDays, cat, timezone)) continue;
 
     const comp = completionByTaskId.get(task.id) ?? null;
+    const isCompleted = comp?.status === 'completed';
+    const difficulty: TaskDifficulty =
+      isCompleted && comp
+        ? resolveCompletionDifficulty(comp, tasksById)
+        : resolveTaskDifficulty(task.difficulty);
+
     generalTasks.push({
       task,
       category: cat,
+      difficulty,
       completion: comp,
-      isCompleted: comp?.status === 'completed',
+      isCompleted,
     });
   }
 
@@ -180,6 +216,7 @@ export function computeFamilyDaySnapshot({
         personalTasks.push({
           task,
           category: cat,
+          difficulty: null,
           completion: comp,
           isCompleted: comp?.status === 'completed',
         });
@@ -191,17 +228,23 @@ export function computeFamilyDaySnapshot({
       ).length;
 
       const lockedGeneralTaskIds = new Set<string>();
+      const cooldownByDifficulty = new Map<TaskDifficulty, boolean>();
       for (const g of generalTasks) {
-        if (!g.isCompleted) {
-          const cooldown = isTaskOnConsecutiveCooldown({
-            taskId: g.task.id,
-            isGeneral: true,
-            kidUid: kid.uid,
-            dateStr,
-            completions,
-            maxConsecutiveTaskDays,
-          });
-          if (cooldown.isLocked) {
+        if (!g.isCompleted && g.difficulty) {
+          let isLocked = cooldownByDifficulty.get(g.difficulty);
+          if (isLocked === undefined) {
+            isLocked = isDifficultyOnCooldown({
+              difficulty: g.difficulty,
+              isGeneral: true,
+              kidUid: kid.uid,
+              dateStr,
+              completions,
+              tasksById,
+              difficultyCooldownLimits,
+            }).isLocked;
+            cooldownByDifficulty.set(g.difficulty, isLocked);
+          }
+          if (isLocked) {
             lockedGeneralTaskIds.add(g.task.id);
           }
         }

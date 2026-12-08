@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { computeFamilyDaySnapshot, computeKidStats } from '../analytics';
-import { Category, TaskCompletion, TaskTemplate, UserProfile } from '../../types/models';
+import {
+  Category,
+  TaskCompletion,
+  TaskDifficulty,
+  TaskTemplate,
+  UserProfile,
+} from '../../types/models';
 
 const categories: Category[] = [
   {
@@ -27,33 +33,32 @@ const categories: Category[] = [
   },
 ];
 
+const makeTask = (
+  id: string,
+  title: string,
+  categoryId: string,
+  sortOrder: number,
+  difficulty?: TaskDifficulty | null
+): TaskTemplate => ({
+  id,
+  title,
+  description: '',
+  categoryId,
+  difficulty,
+  recurrence: { type: 'daily' },
+  activeFrom: '2026-12-01',
+  sortOrder,
+  createdByUid: 'p1',
+  createdAt: 1,
+  updatedAt: 1,
+  deletedAt: null,
+});
+
 const tasks: TaskTemplate[] = [
-  {
-    id: 't_p',
-    title: 'Brush teeth',
-    description: '',
-    categoryId: 'k1_cat',
-    recurrence: { type: 'daily' },
-    activeFrom: '2026-12-01',
-    sortOrder: 0,
-    createdByUid: 'p1',
-    createdAt: 1,
-    updatedAt: 1,
-    deletedAt: null,
-  },
-  {
-    id: 't_g',
-    title: 'Empty dishwasher',
-    description: '',
-    categoryId: 'gen',
-    recurrence: { type: 'daily' },
-    activeFrom: '2026-12-01',
-    sortOrder: 1,
-    createdByUid: 'p1',
-    createdAt: 1,
-    updatedAt: 1,
-    deletedAt: null,
-  },
+  makeTask('t_p', 'Brush teeth', 'k1_cat', 0),
+  makeTask('t_g_easy', 'Feed dog', 'gen', 1, 'easy'),
+  makeTask('t_g_med', 'Wipe table', 'gen', 2), // legacy untagged -> defaults to medium
+  makeTask('t_g_hard', 'Empty dishwasher', 'gen', 3, 'hard'),
 ];
 
 const kids: UserProfile[] = [
@@ -72,48 +77,44 @@ const kids: UserProfile[] = [
   },
 ];
 
+const makeComp = (
+  date: string,
+  taskId: string,
+  categoryId: string,
+  assignedKidId: string | null,
+  options: {
+    completedByUid?: string;
+    markedByUid?: string;
+    status?: 'completed' | 'undone';
+    difficulty?: TaskDifficulty | null;
+  } = {}
+): TaskCompletion => ({
+  id: `${date}_${taskId}`,
+  taskId,
+  categoryId,
+  assignedKidId,
+  difficulty: options.difficulty,
+  date,
+  status: options.status ?? 'completed',
+  completedByUid: options.completedByUid ?? 'k1',
+  markedByUid: options.markedByUid ?? options.completedByUid ?? 'k1',
+  completedAt: 1,
+  undoneAt: options.status === 'undone' ? 2 : null,
+  undoneByUid: options.status === 'undone' ? 'k1' : null,
+});
+
 describe('analytics', () => {
-  it('computes objective completion rates and daily breakdown across a date range', () => {
+  it('computes objective completion rates, daily breakdown, and Easy/Medium/Hard shared counts honoring snapshots (Review Focus #1)', () => {
     const completions: TaskCompletion[] = [
-      {
-        id: '2026-12-01_t_p',
-        taskId: 't_p',
-        categoryId: 'k1_cat',
-        assignedKidId: 'k1',
-        date: '2026-12-01',
-        status: 'completed',
-        completedByUid: 'k1',
-        markedByUid: 'k1',
-        completedAt: 1,
-        undoneAt: null,
-        undoneByUid: null,
-      },
-      {
-        id: '2026-12-02_t_g',
-        taskId: 't_g',
-        categoryId: 'gen',
-        assignedKidId: null,
-        date: '2026-12-02',
-        status: 'completed',
-        completedByUid: 'k1',
-        markedByUid: 'p1', // manager retroactive fix
-        completedAt: 2,
-        undoneAt: null,
-        undoneByUid: null,
-      },
-      {
-        id: '2026-12-02_t_p',
-        taskId: 't_p',
-        categoryId: 'k1_cat',
-        assignedKidId: 'k1',
-        date: '2026-12-02',
-        status: 'undone',
-        completedByUid: 'k1',
-        markedByUid: 'k1',
-        completedAt: 2,
-        undoneAt: 3,
-        undoneByUid: 'k1',
-      },
+      makeComp('2026-12-01', 't_p', 'k1_cat', 'k1'),
+      // t_g_hard currently has template difficulty 'hard', but completion was snapshotted as 'easy'
+      makeComp('2026-12-01', 't_g_hard', 'gen', null, { difficulty: 'easy' }),
+      // legacy untagged completion on untagged General task -> defaults to medium
+      makeComp('2026-12-02', 't_g_med', 'gen', null, { markedByUid: 'p1' }),
+      // snapshotted hard completion
+      makeComp('2026-12-02', 't_g_hard', 'gen', null, { difficulty: 'hard' }),
+      // undone personal task
+      makeComp('2026-12-02', 't_p', 'k1_cat', 'k1', { status: 'undone' }),
     ];
 
     const stats = computeKidStats({
@@ -128,7 +129,8 @@ describe('analytics', () => {
     expect(stats.personalScheduled).toBe(2);
     expect(stats.personalCompleted).toBe(1);
     expect(stats.personalRatePct).toBe(50);
-    expect(stats.generalCompletedCount).toBe(1);
+    expect(stats.generalCompletedCount).toBe(3);
+    expect(stats.generalCompletedByDifficulty).toEqual({ easy: 1, medium: 1, hard: 1 });
 
     const snap = computeFamilyDaySnapshot({
       dateStr: '2026-12-01',
@@ -140,85 +142,58 @@ describe('analytics', () => {
     });
     expect(snap.kids[0].personalCompletedCount).toBe(1);
     expect(snap.kids[0].personalTotalCount).toBe(1);
-    expect(snap.generalCompletedCount).toBe(0);
-    expect(snap.generalTotalCount).toBe(1);
+    expect(snap.kids[0].personalTasks[0].difficulty).toBeNull();
+    expect(snap.generalCompletedCount).toBe(1);
+    expect(snap.generalTotalCount).toBe(3);
+    // Completed t_g_hard on 12-01 reflects its historical 'easy' snapshot
+    expect(snap.generalTasks.find((g) => g.task.id === 't_g_hard')!.difficulty).toBe('easy');
+    // Uncompleted t_g_med reflects fallback 'medium'
+    expect(snap.generalTasks.find((g) => g.task.id === 't_g_med')!.difficulty).toBe('medium');
+    expect(snap.generalTasks.find((g) => g.task.id === 't_g_easy')!.difficulty).toBe('easy');
   });
 
-  it('unlocks celebration in family day snapshot when all remaining general tasks are on cooldown', () => {
+  it('unlocks celebration in family day snapshot when all remaining general tasks are on difficulty cooldown and keeps locked when higher tier remains open', () => {
+    const easyOnlyTasks = [
+      makeTask('t_p', 'Brush teeth', 'k1_cat', 0),
+      makeTask('t_g_easy1', 'Feed dog', 'gen', 1, 'easy'),
+      makeTask('t_g_easy2', 'Water plants', 'gen', 2, 'easy'),
+    ];
     const completions: TaskCompletion[] = [
-      {
-        id: '2026-12-01_t_g',
-        taskId: 't_g',
-        categoryId: 'gen',
-        assignedKidId: null,
-        date: '2026-12-01',
-        status: 'completed',
-        completedByUid: 'k1',
-        markedByUid: 'k1',
-        completedAt: 1,
-        undoneAt: null,
-        undoneByUid: null,
-      },
-      {
-        id: '2026-12-02_t_g',
-        taskId: 't_g',
-        categoryId: 'gen',
-        assignedKidId: null,
-        date: '2026-12-02',
-        status: 'completed',
-        completedByUid: 'k1',
-        markedByUid: 'k1',
-        completedAt: 2,
-        undoneAt: null,
-        undoneByUid: null,
-      },
-      {
-        id: '2026-12-03_t_g',
-        taskId: 't_g',
-        categoryId: 'gen',
-        assignedKidId: null,
-        date: '2026-12-03',
-        status: 'completed',
-        completedByUid: 'k1',
-        markedByUid: 'k1',
-        completedAt: 3,
-        undoneAt: null,
-        undoneByUid: null,
-      },
-      {
-        id: '2026-12-04_t_p',
-        taskId: 't_p',
-        categoryId: 'k1_cat',
-        assignedKidId: 'k1',
-        date: '2026-12-04',
-        status: 'completed',
-        completedByUid: 'k1',
-        markedByUid: 'k1',
-        completedAt: 4,
-        undoneAt: null,
-        undoneByUid: null,
-      },
+      makeComp('2026-12-01', 't_g_easy1', 'gen', null, { difficulty: 'easy' }),
+      makeComp('2026-12-02', 't_g_easy2', 'gen', null, { difficulty: 'easy' }),
+      makeComp('2026-12-03', 't_p', 'k1_cat', 'k1'),
     ];
 
     const defaultSnap = computeFamilyDaySnapshot({
-      dateStr: '2026-12-04',
+      dateStr: '2026-12-03',
       kids,
       categories,
-      tasks,
+      tasks: easyOnlyTasks,
       completions,
       workweekDays: [0, 1, 2, 3, 4],
     });
     expect(defaultSnap.kids[0].celebrationUnlocked).toBe(true);
 
     const unlimitedSnap = computeFamilyDaySnapshot({
-      dateStr: '2026-12-04',
+      dateStr: '2026-12-03',
       kids,
       categories,
-      tasks,
+      tasks: easyOnlyTasks,
       completions,
       workweekDays: [0, 1, 2, 3, 4],
-      maxConsecutiveTaskDays: 0,
+      difficultyCooldownLimits: { easy: 0, medium: 3, hard: 0 },
     });
     expect(unlimitedSnap.kids[0].celebrationUnlocked).toBe(false);
+
+    // If an unlocked Medium task also exists, celebration stays locked
+    const withMedSnap = computeFamilyDaySnapshot({
+      dateStr: '2026-12-03',
+      kids,
+      categories,
+      tasks: [...easyOnlyTasks, makeTask('t_g_med', 'Vacuum', 'gen', 3, 'medium')],
+      completions,
+      workweekDays: [0, 1, 2, 3, 4],
+    });
+    expect(withMedSnap.kids[0].celebrationUnlocked).toBe(false);
   });
 });

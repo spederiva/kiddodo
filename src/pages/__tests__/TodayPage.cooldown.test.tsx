@@ -377,4 +377,20 @@ describe('TodayPage difficulty-level cooldown UI', () => {
       await screen.findByText(/resting today/i)
     ).toBeTruthy();
   });
+
+  it('renders simplified Today task cards: bold title, icon-only comment button, and no Family tasks badge on cards', () => {
+    render(<TodayPage />);
+
+    const sharedCard = screen.getByText('Vacuum the hall').closest('.kd-card') as HTMLElement;
+    const titleEl = within(sharedCard).getByRole('heading', { name: 'Vacuum the hall' });
+    expect(titleEl.className).toContain('font-bold');
+
+    // No redundant "Family tasks" category-type pill inside the card (section heading remains outside)
+    expect(within(sharedCard).queryByText('Family tasks')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Family tasks' })).toBeTruthy();
+
+    // Comment button is icon-only when count is 0 (accessible via aria-label, no visible "Comment" text)
+    const commentBtn = within(sharedCard).getByRole('button', { name: 'Comment' });
+    expect(commentBtn.textContent?.trim()).toBe('');
+  });
 });

@@ -8,7 +8,6 @@ import {
   MessageSquare,
   PartyPopper,
   RotateCcw,
-  Users,
 } from 'lucide-react';
 import { AvatarIcon } from '../assets/avatars/avatars';
 import { CategoryIcon } from '../components/CategoryIcon';
@@ -215,21 +214,26 @@ export function TodayPage() {
           borderColor: isKidLocked ? '#DCE7E7' : color.border,
         }}
       >
-        <div className="min-w-0 flex-1 space-y-1.5">
-          <div className="flex items-center flex-wrap gap-2">
+        <div className="min-w-0 flex-1 space-y-2">
+          <div className="space-y-1">
+            <h3 className="text-[20px] sm:text-[22px] font-bold tracking-[-0.015em] text-[#0C3B56] leading-snug">
+              {item.task.title}
+            </h3>
+            {item.task.description && (
+              <p className="text-[14px] sm:text-[15px] text-[#4E626E] leading-relaxed">
+                {item.task.description}
+              </p>
+            )}
+          </div>
+
+          <div className="flex items-center flex-wrap gap-1.5">
             <span
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[13px] font-medium"
+              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] font-medium"
               style={{ backgroundColor: color.badgeBg, color: color.badgeText }}
             >
               <CategoryIcon name={item.category.icon} className="w-3.5 h-3.5" />
               <span>{item.category.name}</span>
             </span>
-            {item.isGeneral && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[12px] font-medium bg-white/80 text-[#4E626E] border border-[#DCE7E7]">
-                <Users className="w-3 h-3" />
-                <span>{t('today.familyTasks')}</span>
-              </span>
-            )}
             {item.isGeneral && item.difficulty && (
               <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-white/80 border border-[#DCE7E7]">
                 <DifficultyIndicator difficulty={item.difficulty} />
@@ -243,12 +247,6 @@ export function TodayPage() {
             )}
           </div>
 
-          <h3 className="text-[18px] font-semibold text-[#0C3B56] leading-snug">
-            {item.task.title}
-          </h3>
-          {item.task.description && (
-            <p className="text-[15px] text-[#4E626E] leading-relaxed">{item.task.description}</p>
-          )}
           {isKidLocked && (
             <p className="text-[14px] text-[#854D0E] font-medium">
               {renderKidRestingNotice(item)}
@@ -272,11 +270,12 @@ export function TodayPage() {
           <button
             type="button"
             onClick={() => setCommentTarget({ id: item.task.id, title: item.task.title })}
-            className="min-h-[48px] px-3 rounded-[12px] bg-white border border-[#DCE7E7] hover:bg-[#EEF5F5] inline-flex items-center gap-1.5 text-sm font-medium text-[#0C3B56]"
-            aria-label={t('today.addComment')}
+            className="kd-btn min-h-[48px] min-w-[48px] px-3 rounded-[12px] bg-white border border-[#DCE7E7] hover:bg-[#EEF5F5] inline-flex items-center justify-center gap-1.5 text-sm font-semibold text-[#0C3B56]"
+            aria-label={cCount > 0 ? `${t('today.addComment')} (${cCount})` : t('today.addComment')}
+            title={t('today.addComment')}
           >
-            <MessageSquare className="w-4 h-4 text-[#4E626E]" />
-            <span>{cCount > 0 ? cCount : t('today.addComment')}</span>
+            <MessageSquare className="w-[18px] h-[18px] text-[#4E626E]" />
+            {cCount > 0 && <span>{cCount}</span>}
           </button>
 
           <Button
@@ -452,10 +451,12 @@ export function TodayPage() {
                         onClick={() =>
                           setCommentTarget({ id: item.task.id, title: item.task.title })
                         }
-                        className="min-h-[40px] px-3 rounded-[10px] border border-[#DCE7E7] bg-white hover:bg-[#EEF5F5] inline-flex items-center gap-1.5 text-sm text-[#0C3B56]"
+                        className="kd-btn min-h-[40px] min-w-[40px] px-2.5 rounded-[10px] border border-[#DCE7E7] bg-white hover:bg-[#EEF5F5] inline-flex items-center justify-center gap-1.5 text-sm font-medium text-[#0C3B56]"
+                        aria-label={cCount > 0 ? `${t('today.addComment')} (${cCount})` : t('today.addComment')}
+                        title={t('today.addComment')}
                       >
                         <MessageSquare className="w-4 h-4 text-[#4E626E]" />
-                        <span>{cCount > 0 ? cCount : t('today.addComment')}</span>
+                        {cCount > 0 && <span>{cCount}</span>}
                       </button>
 
                       {item.canUndo && (

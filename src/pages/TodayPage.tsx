@@ -216,7 +216,7 @@ export function TodayPage() {
       >
         <div className="min-w-0 flex-1 space-y-2">
           <div className="space-y-1">
-            <h3 className="text-[20px] sm:text-[22px] font-bold tracking-[-0.015em] text-[#0C3B56] leading-snug">
+            <h3 className="text-[24px] sm:text-[22px] font-bold tracking-[-0.015em] text-[#0C3B56] leading-snug">
               {item.task.title}
             </h3>
             {item.task.description && (
